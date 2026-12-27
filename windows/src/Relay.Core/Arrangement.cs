@@ -97,6 +97,14 @@ public static class Arrangement
     public static List<PlacedTile> Fill(IReadOnlyList<PlacedTile> tiles, bool horizontal)
     {
         var box = Bounds(tiles.Select(t => t.Rect));
+        return FillArea(tiles, horizontal, box);
+    }
+
+    /// <summary>Fill, in a part of the canvas instead of the box the tiles cover. The area's shape decides between rows and columns.</summary>
+    public static List<PlacedTile> FillArea(IReadOnlyList<PlacedTile> tiles, TileRect area) => FillArea(tiles, area.Width >= area.Height, area);
+
+    private static List<PlacedTile> FillArea(IReadOnlyList<PlacedTile> tiles, bool horizontal, TileRect box)
+    {
         if (tiles.Count < 2 || FittingShape(tiles.Count, horizontal, box.Width, box.Height) is not { } shape) return [];
         var panes = Panes(tiles.Count, shape, horizontal, box, true);
         return ReadingOrder(tiles, horizontal).Select((t, i) => t with { Rect = panes[i] }).ToList();

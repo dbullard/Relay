@@ -78,13 +78,13 @@ public sealed class ConsoleMetersView : GearView
             MeterStatus.Live => (Brushes.LimeGreen, null),
             MeterStatus.Stale => (Brushes.Orange, $"Meters stopped. Check {device.Name} is on and reachable at {device.Endpoint.Host}."),
             MeterStatus.NoData => (Brushes.Orange, $"No meter data from {device.Name} at {device.Endpoint.Host}."),
-            MeterStatus.Failed => (Ui.Red, source?.Failure),
+            MeterStatus.Failed => (OnBlack.Red, source?.Failure),
             _ => ((IBrush)Brushes.Gray, $"Connecting to {device.Name}…"),
         };
-        var title = Ui.Text(device.Name, 11, 600);
+        var title = OnBlack.Text(device.Name, 11, 600);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var summary = Ui.Text(ConsoleMetersSettings.Summary(channels, Mixes), 11, 400, Ui.Secondary);
-        var header = Ui.Split(new DockPanel { Children = { Dot(color), title } }, summary);
+        var summary = OnBlack.Text(ConsoleMetersSettings.Summary(channels, Mixes), 11, 400, OnBlack.Secondary);
+        var header = OnBlack.Split(new DockPanel { Children = { Dot(color), title } }, summary);
         header.Margin = new(0, 0, 0, 6);
         DockPanel.SetDock(header, Dock.Top);
 
@@ -96,9 +96,9 @@ public sealed class ConsoleMetersView : GearView
         var body = new Panel { Children = { drawing } };
         if (words is not null)
         {
-            var message = Ui.Wrapped(words, 11);
+            var message = OnBlack.Wrapped(words, 11);
             message.TextAlignment = TextAlignment.Center;
-            body.Children.Add(new Border { Child = message, Background = Ui.Panel, CornerRadius = new(8), Padding = new(8), Margin = new(12), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            body.Children.Add(new Border { Child = message, Background = OnBlack.Panel, CornerRadius = new(8), Padding = new(8), Margin = new(12), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         }
         return new DockPanel { Margin = new(8), Children = { header, body } };
     }
@@ -115,7 +115,7 @@ public sealed class ConsoleMetersView : GearView
     // Drawing
 
     private static readonly float[] Ticks = [0, -6, -12, -24, -40, -60];
-    private static readonly IBrush Green = Paint(0x30, 0xD1, 0x58), Yellow = Paint(0xFF, 0xD6, 0x0A), Red = Paint(0xFF, 0x45, 0x3A), Squeeze = Paint(0xFF, 0x9F, 0x0A), Track = Ui.White(0.06);
+    private static readonly IBrush Green = Paint(0x30, 0xD1, 0x58), Yellow = Paint(0xFF, 0xD6, 0x0A), Red = Paint(0xFF, 0x45, 0x3A), Squeeze = Paint(0xFF, 0x9F, 0x0A), Track = OnBlack.White(0.06);
 
     private static IBrush Paint(byte r, byte g, byte b) => new SolidColorBrush(Color.FromRgb(r, g, b), 0.9).ToImmutable();
     private static double Fraction(float db) => (Math.Clamp(db, -60, 0) + 60) / 60.0;
@@ -190,7 +190,7 @@ public sealed class ConsoleMetersView : GearView
             {
                 double y = top + track * (1 - Fraction(tick));
                 to.FillRectangle(Track, new(scale, y - 0.5, width - scale, 1));
-                if (labeled.Contains(tick)) Write(to, Words($"{tick:0}", 9, Ui.Secondary), scale - 4, Math.Clamp(y, 5, height - 5), 1);
+                if (labeled.Contains(tick)) Write(to, Words($"{tick:0}", 9, OnBlack.Secondary), scale - 4, Math.Clamp(y, 5, height - 5), 1);
             }
 
             double gap = Math.Min(4, slot * 0.2), room = Math.Max(1, slot - gap);
@@ -201,7 +201,7 @@ public sealed class ConsoleMetersView : GearView
             {
                 double x = scale + i * slot + gap / 2, middle = scale + (i + 0.5) * slot;
                 var (level, peak, squeeze) = At(Channels[i]);
-                to.DrawRectangle(peak >= -0.5f ? Red : Ui.White(0.08), null, new Rect(x, 0, bar, light), 1.5, 1.5);
+                to.DrawRectangle(peak >= -0.5f ? Red : OnBlack.White(0.08), null, new Rect(x, 0, bar, light), 1.5, 1.5);
                 to.DrawRectangle(Track, null, new Rect(x, top, bar, track), 2, 2);
                 double lit = Fraction(level);
                 if (segments >= 10)
@@ -221,8 +221,8 @@ public sealed class ConsoleMetersView : GearView
                         to.FillRectangle(Squeeze, new(x + bar + 1.5, top, side, track * Math.Clamp(reduction / 18, 0, 1)));
                     }
                 }
-                if (named && Names.GetValueOrDefault(Channels[i]) is { Length: > 0 } name) Write(to, Fitted(name, words, slot - 2, Ui.Primary, 500), middle, height + 9, 0.5);
-                if (slot >= 8 || i % 4 == 0) Write(to, Words($"{Channels[i]}", Math.Min(10, words), Ui.Secondary), middle, Bounds.Height - 6, 0.5);
+                if (named && Names.GetValueOrDefault(Channels[i]) is { Length: > 0 } name) Write(to, Fitted(name, words, slot - 2, OnBlack.Primary, 500), middle, height + 9, 0.5);
+                if (slot >= 8 || i % 4 == 0) Write(to, Words($"{Channels[i]}", Math.Min(10, words), OnBlack.Secondary), middle, Bounds.Height - 6, 0.5);
             }
         }
     }
@@ -243,15 +243,15 @@ public sealed class ConsoleMetersView : GearView
             {
                 double x = left + bars * Fraction(tick);
                 to.FillRectangle(Track, new(x - 0.5, 0, 1, row * Channels.Count));
-                if (labeled.Contains(tick)) Write(to, Words($"{tick:0}", 9, Ui.Secondary), x, foot, tick == -60 ? 0 : tick == 0 ? 1 : 0.5);
+                if (labeled.Contains(tick)) Write(to, Words($"{tick:0}", 9, OnBlack.Secondary), x, foot, tick == -60 ? 0 : tick == 0 ? 1 : 0.5);
             }
-            if (dynamics) Write(to, Words("GR", 9, Ui.Secondary), extra + light + 4, foot, 0);
+            if (dynamics) Write(to, Words("GR", 9, OnBlack.Secondary), extra + light + 4, foot, 0);
             for (int i = 0; i < Channels.Count; i++)
             {
                 double middle = row * (i + 0.5), y = middle - thick / 2;
                 var (level, peak, squeeze) = At(Channels[i]);
-                Write(to, Words($"{Channels[i]}", Math.Max(9, size - 2), Ui.Secondary), 18, middle, 1);
-                if (Names.GetValueOrDefault(Channels[i]) is { Length: > 0 } called) Write(to, Fitted(called, size, name, Ui.Primary, 500), 22, middle, 0);
+                Write(to, Words($"{Channels[i]}", Math.Max(9, size - 2), OnBlack.Secondary), 18, middle, 1);
+                if (Names.GetValueOrDefault(Channels[i]) is { Length: > 0 } called) Write(to, Fitted(called, size, name, OnBlack.Primary, 500), 22, middle, 0);
                 double lit = bars * Fraction(level);
                 using (to.PushClip(new RoundedRect(new Rect(left, y, bars, thick), 2)))
                 {
@@ -270,7 +270,7 @@ public sealed class ConsoleMetersView : GearView
                         to.FillRectangle(Squeeze, new(extra + light + 4, y, squeezed * Math.Clamp(reduction / 18, 0, 1), thick));
                     }
                 }
-                if (values) Write(to, Words(level >= -60 ? $"{MathF.Round(level):0}" : "–", value, Ui.Secondary), Bounds.Width, middle, 1);
+                if (values) Write(to, Words(level >= -60 ? $"{MathF.Round(level):0}" : "–", value, OnBlack.Secondary), Bounds.Width, middle, 1);
             }
         }
     }
@@ -328,17 +328,17 @@ public sealed class KlangCueView : GearView
         var (color, word) = processor?.Phase switch
         {
             KlangPhase.Online => (Brushes.LimeGreen, Cued == 0 ? "Cue off" : $"Cueing {processor.MixName(Cued)}"),
-            KlangPhase.VersionRefused => (Ui.Red, "Version refused"),
-            KlangPhase.Failed or KlangPhase.NotAnswering => (Ui.Red, "Not answering"),
+            KlangPhase.VersionRefused => (OnBlack.Red, "Version refused"),
+            KlangPhase.Failed or KlangPhase.NotAnswering => (OnBlack.Red, "Not answering"),
             _ => ((IBrush)Brushes.Orange, "Connecting"),
         };
-        var name = Ui.Text(device.Name, 11, 600);
+        var name = OnBlack.Text(device.Name, 11, 600);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
-        Place(Ui.Split(new DockPanel { Children = { ConsoleMetersView.Dot(color), name } }, Ui.Text(word, 11, online ? 400 : 500, online ? Ui.Secondary : color)), Dock.Top, new(0, 0, 0, 8));
+        Place(OnBlack.Split(new DockPanel { Children = { ConsoleMetersView.Dot(color), name } }, OnBlack.Text(word, 11, online ? 400 : 500, online ? OnBlack.Secondary : color)), Dock.Top, new(0, 0, 0, 8));
         double height = Bounds.Height - 20 - 23;
         if ((Refusal ?? blocked) is { } line)
         {
-            var words = Ui.Wrapped(line, 11, Refusal is not null ? Brushes.Gold : Ui.Secondary);
+            var words = OnBlack.Wrapped(line, 11, Refusal is not null ? Brushes.Gold : OnBlack.Secondary);
             words.MaxLines = 2;
             words.Measure(new(Math.Max(1, Bounds.Width - 20), double.PositiveInfinity));
             height -= words.DesiredSize.Height + 8;
@@ -346,7 +346,7 @@ public sealed class KlangCueView : GearView
         }
         if (settings.ShowsOff)
         {
-            var off = Ui.Button(Ui.Row(6, Ui.Icon(Icons.VolumeOff, 14), Ui.Text("Cue Off", 13, 500)), () => Cue(0), null, 7, Ui.Fill);
+            var off = OnBlack.Button(OnBlack.Row(6, OnBlack.Icon(Icons.VolumeOff, 14), OnBlack.Text("Cue Off", 13, 500)), () => Cue(0), null, 7, OnBlack.Fill);
             (off.Height, off.HorizontalAlignment, off.IsEnabled) = (30, HorizontalAlignment.Stretch, blocked is null);
             AutomationProperties.SetName(off, "Cue Off");
             height -= 38;
@@ -365,17 +365,17 @@ public sealed class KlangCueView : GearView
     {
         bool cued = Cued == mix;
         string given = processor?.Mixes.GetValueOrDefault(mix) ?? "", label = given.Length > 0 ? given : $"Mix {mix}";
-        IBrush color = cued ? Brushes.Black : Ui.Primary;
-        var words = Ui.Column(0, new Viewbox { Child = Ui.Text(label, 13, cued ? 600 : 400, color), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxHeight = 18 });
+        IBrush color = cued ? Brushes.Black : OnBlack.Primary;
+        var words = OnBlack.Column(0, new Viewbox { Child = OnBlack.Text(label, 13, cued ? 600 : 400, color), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxHeight = 18 });
         if (given.Length > 0 && height >= 34)
         {
-            var number = Ui.Text($"{mix}", 10, 400, color);
+            var number = OnBlack.Text($"{mix}", 10, 400, color);
             (number.Opacity, number.HorizontalAlignment) = (0.7, HorizontalAlignment.Center);
             words.Children.Add(number);
         }
-        var button = Ui.Button(words, () => Cue(cued && settings.TapTurnsOff ? 0 : mix), null, 8, cued ? Brushes.Gold : Ui.Fill);
+        var button = OnBlack.Button(words, () => Cue(cued && settings.TapTurnsOff ? 0 : mix), null, 8, cued ? Brushes.Gold : OnBlack.Fill);
         (button.Height, button.Padding, button.HorizontalAlignment, button.IsEnabled) = (height, new(4, 2), HorizontalAlignment.Stretch, enabled);
-        (button.BorderBrush, button.BorderThickness) = (Ui.White(cued ? 0 : 0.12), new(1));
+        (button.BorderBrush, button.BorderThickness) = (OnBlack.White(cued ? 0 : 0.12), new(1));
         AutomationProperties.SetName(button, label);
         AutomationProperties.SetItemStatus(button, cued ? "Cued" : "");
         return button;

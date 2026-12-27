@@ -10,18 +10,18 @@ using Relay.Core.Music;
 
 namespace Relay.Desktop;
 
-/// <summary>Settings for commands that both an automation node and a Button tile can send.</summary>
-internal static class GearForms
+/// <summary>Settings for commands that both an automation node and a Button tile can send. A node is on the black board, and a Button tile's settings are in the inspector.</summary>
+internal sealed class GearForms(Look ui)
 {
     private const SessionChange Rebuild = SessionChange.Structure;
 
     /// <summary>Changes the command's settings. The first is what's changing, so typing makes one Undo step.</summary>
     public delegate void Edit(string key, Action<JsonObject> change, SessionChange kind);
 
-    public static Grid Row(string label, Control control)
+    public Grid Row(string label, Control control)
     {
         Grid.SetColumn(control, 1);
-        return new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Children = { Ui.Text(label, 12, 400, Ui.Secondary), control } };
+        return new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Children = { ui.Text(label, 12, 400, ui.Secondary), control } };
     }
 
     public static ComboBox Pick(string name, IReadOnlyList<(string Value, string Name)> choices, string selected, Action<string> pick)
@@ -31,11 +31,11 @@ internal static class GearForms
         return box;
     }
 
-    private static TextBlock Note(string text, IBrush? color = null) => Ui.Wrapped(text, 11, color);
+    private TextBlock Note(string text, IBrush? color = null) => ui.Wrapped(text, 11, color);
 
-    private static StackPanel Rows(params Control?[] rows)
+    private StackPanel Rows(params Control?[] rows)
     {
-        var column = Ui.Column(9);
+        var column = ui.Column(9);
         foreach (var row in rows) if (row is not null) column.Children.Add(row);
         return column;
     }
@@ -43,22 +43,23 @@ internal static class GearForms
     // KLANG
 
     /// <summary>Connected while it's on screen, so mixes and inputs can be picked by name.</summary>
-    public static Control Klang(JsonObject settings, ModuleContext context, Edit edit) => new KlangForm(settings, context, edit);
+    public Control Klang(JsonObject settings, ModuleContext context, Edit edit) => new KlangForm(this, settings, context, edit);
 
     private sealed class KlangForm : ContentControl
     {
+        private readonly GearForms forms;
         private readonly JsonObject settings;
         private readonly ModuleContext context;
         private readonly Edit edit;
         private Shared<Endpoint, KlangProcessor>.Lease? lease;
         private string known;
 
-        public KlangForm(JsonObject settings, ModuleContext context, Edit edit)
+        public KlangForm(GearForms forms, JsonObject settings, ModuleContext context, Edit edit)
         {
-            (this.settings, this.context, this.edit) = (settings, context, edit);
+            (this.forms, this.settings, this.context, this.edit) = (forms, settings, context, edit);
             known = Known();
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            Content = KlangFields(settings, context, edit);
+            Content = forms.KlangFields(settings, context, edit);
         }
 
         protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
@@ -87,15 +88,15 @@ internal static class GearForms
             string now = Known();
             if (now == known) return;
             known = now;
-            Content = KlangFields(settings, context, edit);
+            Content = forms.KlangFields(settings, context, edit);
         }
     }
 
-    private static StackPanel KlangFields(JsonObject settings, ModuleContext context, Edit edit)
+    private StackPanel KlangFields(JsonObject settings, ModuleContext context, Edit edit)
     {
         var action = KlangAction.From(settings);
         var devices = context.Gear.Connections.Devices.Where(d => d.Kind == DeviceProfile.Klang).ToList();
-        if (devices.Count == 0 && action.DeviceId is null) return Rows(Note("Add a KLANG processor in Settings › External Devices.", NodeCard.Orange));
+        if (devices.Count == 0 && action.DeviceId is null) return Rows(Note("Add a KLANG processor in Settings › External Devices.", ui.Orange));
         var device = devices.FirstOrDefault(d => Json.SameId(d.Id, action.DeviceId));
         (string, string)[] processors = [("", "Choose…"), .. devices.Select(d => (d.Id, d.Name))];
         if (action.DeviceId is { } saved && device is null) processors = [.. processors, (saved, "Not on this computer")];
@@ -112,17 +113,17 @@ internal static class GearForms
 
         Control Choose(string name, List<(int, string)> choices, int selected, Action<JsonObject, int> pick)
         {
-            var box = Ui.Choice(name, choices, selected, n => edit(name, s => pick(s, n), Rebuild));
+            var box = ui.Choice(name, choices, selected, n => edit(name, s => pick(s, n), Rebuild));
             box.HorizontalAlignment = HorizontalAlignment.Stretch;
             return box;
         }
-        StackPanel Level(double most) => Ui.Row(6, NodeForm.PlainNumber("Level", Math.Min(action.LevelDb, most), KlangWrite.Lowest, most, false, v => Set("levelDB", v)), Ui.Text("dB", 11, 400, Ui.Secondary));
+        StackPanel Level(double most) => ui.Row(6, NodeForm.PlainNumber(ui, "Level", Math.Min(action.LevelDb, most), KlangWrite.Lowest, most, false, v => Set("levelDB", v)), ui.Text("dB", 11, 400, ui.Secondary));
         StackPanel Nudge()
         {
             var (lowers, amount) = (action.NudgeDb < 0, Math.Abs(action.NudgeDb));
             void Save() => Set("nudgeDB", lowers ? -amount : amount);
-            return Ui.Row(6, Ui.Choice("Direction", [(false, "Raise"), (true, "Lower")], lowers, down => { lowers = down; Save(); }),
-                NodeForm.PlainNumber("Amount", amount, 0, KlangWrite.MostNudge, false, v => { amount = v; Save(); }), Ui.Text("dB", 11, 400, Ui.Secondary));
+            return ui.Row(6, ui.Choice("Direction", [(false, "Raise"), (true, "Lower")], lowers, down => { lowers = down; Save(); }),
+                NodeForm.PlainNumber(ui, "Amount", amount, 0, KlangWrite.MostNudge, false, v => { amount = v; Save(); }), ui.Text("dB", 11, 400, ui.Secondary));
         }
         string? problem = device is null ? null : context.Gear.KlangControl(device).Problem(device, action);
         return Rows(
@@ -140,7 +141,7 @@ internal static class GearForms
                 "setLevel" => Row("Level", Level(KlangWrite.Loudest)),
                 "setMixLevel" => Row("Level", Level(0)),
                 "nudgeLevel" or "nudgeMix" => Row("Change", Nudge()),
-                "recallSnapshot" => Row("Snapshot", Ui.Row(0, NodeForm.PlainNumber("Snapshot", action.Snapshot, 1, 999, true, v => Set("snapshotNumber", (int)v)))),
+                "recallSnapshot" => Row("Snapshot", ui.Row(0, NodeForm.PlainNumber(ui, "Snapshot", action.Snapshot, 1, 999, true, v => Set("snapshotNumber", (int)v)))),
                 _ => null,
             },
             action.Kind switch
@@ -150,13 +151,13 @@ internal static class GearForms
                 "setMixLevel" or "nudgeMix" => Note("Moves the mix’s output level, as KLANG:app’s mix master does. Relay keeps it at 0 dB or below."),
                 _ => null,
             },
-            problem is not null ? Note(problem, NodeCard.Orange) : action.NeedsInput && channels is not { Count: > 0 } ? Note("Relay lists the inputs once it has read this mix.") : null);
+            problem is not null ? Note(problem, ui.Orange) : action.NeedsInput && channels is not { Count: > 0 } ? Note("Relay lists the inputs once it has read this mix.") : null);
     }
 
     // Companion
 
     /// <param name="value">The field for a variable's new value, which takes Relay's variables in it.</param>
-    public static StackPanel Companion(JsonObject settings, ModuleContext context, Edit edit, Control value)
+    public StackPanel Companion(JsonObject settings, ModuleContext context, Edit edit, Control value)
     {
         var action = CompanionAction.From(settings);
         var all = context.Gear.Connections.Companions;
@@ -165,7 +166,7 @@ internal static class GearForms
         List<(string, string)> choices = [("", all.Count == 1 ? "The only one" : "Choose…"), .. all.Select(p => (p.Id, p.IsEnabled ? p.ShownName : $"{p.ShownName} (off)"))];
         string chosen = all.FirstOrDefault(p => Json.SameId(p.Id, action.ProfileId))?.Id ?? action.ProfileId ?? "";
         if (chosen.Length > 0 && all.All(p => p.Id != chosen)) choices.Add((chosen, "Not on this computer"));
-        var wrong = Note("", NodeCard.Orange);
+        var wrong = Note("", ui.Orange);
         void Check(CompanionAction now) => (wrong.Text, wrong.IsVisible) = (problem ?? now.Problem, (problem ?? now.Problem) is not null);
         Check(action);
         // With one connection there's nothing to choose, unless the saved choice is gone.
@@ -176,8 +177,8 @@ internal static class GearForms
                 else s["profileId"] = v;
             }, Rebuild))) : null,
             Row("Action", Pick("Action", CompanionAction.Kinds, action.Kind, v => Set("kind", v, Rebuild))),
-            action.Kind == "setVariable" ? Row("Variable", Ui.Field("Custom variable name", action.Variable, v => { Set("variableName", v); Check(action with { Variable = v.Trim() }); }, "Custom variable name"))
-                : Row("Button", Ui.Field("Page/row/column", action.Button, v => { Set("button", v); Check(action with { Button = v.Trim() }); }, "Page/row/column")),
+            action.Kind == "setVariable" ? Row("Variable", ui.Field("Custom variable name", action.Variable, v => { Set("variableName", v); Check(action with { Variable = v.Trim() }); }, "Custom variable name"))
+                : Row("Button", ui.Field("Page/row/column", action.Button, v => { Set("button", v); Check(action with { Button = v.Trim() }); }, "Page/row/column")),
             action.Kind == "setVariable" ? Row("Value", value) : null,
             wrong,
             Note(action.Kind switch
@@ -189,22 +190,22 @@ internal static class GearForms
 
     // Music
 
-    public static StackPanel Music(JsonObject settings, ModuleContext context, Edit edit)
+    public StackPanel Music(JsonObject settings, ModuleContext context, Edit edit)
     {
         var action = MusicAction.From(settings);
         void Set(string key, JsonNode value, SessionChange kind = SessionChange.Content) => edit(key, s => s[key] = value, kind);
         (string, string)[] apps = [.. Players.Select(a => (a.Raw(), a.PickerTitle()))];
-        Control? playlists = action.Kind == "playItem" && action.App.SupportsPlaylists() ? new PlaylistPicker(context.Online.Music(action.App), action.Item, v => Set("item", v, Rebuild)) : null;
-        Control Amount(string name, string key, double value, double max, string unit, bool whole) => Row(name, Ui.Row(6,
-            NodeForm.PlainNumber(name, value, 0, max, whole, v => Set(key, whole ? JsonValue.Create((int)v) : JsonValue.Create(v))), Ui.Text(unit, 11, 400, Ui.Secondary)));
+        Control? playlists = action.Kind == "playItem" && action.App.SupportsPlaylists() ? new PlaylistPicker(ui, context.Online.Music(action.App), action.Item, v => Set("item", v, Rebuild)) : null;
+        Control Amount(string name, string key, double value, double max, string unit, bool whole) => Row(name, ui.Row(6,
+            NodeForm.PlainNumber(ui, name, value, 0, max, whole, v => Set(key, whole ? JsonValue.Create((int)v) : JsonValue.Create(v))), ui.Text(unit, 11, 400, ui.Secondary)));
         return Rows(
             Row("Player", Pick("Player", apps, action.App.Raw(), v => Set("app", v, Rebuild))),
             Row("Command", Pick("Command", MusicAction.Kinds, action.Kind, v => Set("kind", v, Rebuild))),
             playlists is null ? null : Row("Playlist", playlists),
-            action.Kind == "playItem" ? Row("Link", Ui.Field("Link", action.Item, v => Set("item", v.Trim()), "Spotify link")) : null,
+            action.Kind == "playItem" ? Row("Link", ui.Field("Link", action.Item, v => Set("item", v.Trim()), "Spotify link")) : null,
             action.NeedsVolume ? Amount("Volume", "volume", action.Volume, 100, "%", true) : null,
             action.NeedsSeconds ? Amount("Over", "seconds", action.Seconds, MusicAction.MaxSeconds, "sec", false) : null,
-            action.Kind == "fadeOut" ? Ui.Split(Ui.Text("Put the volume back after pausing", 12), Ui.Switch("Put the volume back after pausing", action.Restores, on => Set("restoreVolume", on))) : null,
+            action.Kind == "fadeOut" ? ui.Split(ui.Text("Put the volume back after pausing", 12), ui.Switch("Put the volume back after pausing", action.Restores, on => Set("restoreVolume", on))) : null,
             action.Kind == "playItem" ? Note(action.App == MusicApp.AppleMusic ? "Apple Music playlists can only be started by Relay on a Mac."
                 : "In Spotify, choose Share, then Copy link, on a playlist, album or track.") : null,
             Note(action.App.Footnote()));
@@ -215,7 +216,7 @@ internal static class GearForms
     /// <summary>Loads the playlists when it's shown.</summary>
     private sealed class PlaylistPicker : ListPicker
     {
-        public PlaylistPicker(MusicHub hub, string chosen, Action<string> pick) : base("Playlist", async () =>
+        public PlaylistPicker(Look ui, MusicHub hub, string chosen, Action<string> pick) : base(ui, "Playlist", async () =>
         {
             await hub.LoadPlaylists(true);
             if (hub.PlaylistProblem is { } problem) throw new GearException(problem);
@@ -232,18 +233,19 @@ internal class ListPicker : StackPanel
     private readonly Action<string> pick;
     private readonly Func<Task<IReadOnlyList<(string Id, string Name)>>> load;
     private readonly Decorator box = new();
-    private readonly TextBlock note = Ui.Wrapped("", 11);
+    private readonly TextBlock note;
     private int asked;
 
     /// <param name="savedName">What to call the saved choice when the list doesn't have it.</param>
     /// <param name="empty">What to say when the list has nothing in it.</param>
     /// <param name="refused">What to say when it can't be read. Null says why.</param>
-    public ListPicker(string name, Func<Task<IReadOnlyList<(string Id, string Name)>>> load, string chosen, string? savedName, Action<string> pick, string? empty = null, string? refused = null)
+    public ListPicker(Look ui, string name, Func<Task<IReadOnlyList<(string Id, string Name)>>> load, string chosen, string? savedName, Action<string> pick, string? empty = null, string? refused = null)
     {
         (this.name, this.load, this.chosen, this.savedName, this.pick, Empty, Refused, Spacing) = (name, load, chosen, savedName, pick, empty, refused, 5);
+        note = ui.Wrapped("", 11);
         note.IsVisible = false;
         Show([]);
-        var refresh = Ui.Glyph(Icons.Refresh, $"Reload {name.ToLowerInvariant()} list", () => _ = Load());
+        var refresh = ui.Glyph(Icons.Refresh, $"Reload {name.ToLowerInvariant()} list", () => _ = Load());
         DockPanel.SetDock(refresh, Dock.Right);
         Children.Add(new DockPanel { HorizontalSpacing = 4, Children = { refresh, box } });
         Children.Add(note);

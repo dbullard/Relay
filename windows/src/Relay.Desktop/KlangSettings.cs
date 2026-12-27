@@ -83,8 +83,8 @@ internal sealed class KlangPanel : UserControl
             null => (Ui.White(0.35), "Not Reading", "Enter the processor’s IP address and save it."),
             KlangPhase.Online => (Ui.Green, "Connected", Processor.Unit?.Text ?? ""),
             KlangPhase.Connecting => (Ui.Secondary, "Connecting…", "Waiting for the processor to answer."),
-            KlangPhase.NotAnswering => (NodeCard.Orange, "Not Answering", "Check that it’s on and on the same network as this PC, and that the IP is right."),
-            KlangPhase.VersionRefused => (NodeCard.Orange, "Version Refused", Processor.Failure ?? ""),
+            KlangPhase.NotAnswering => (Ui.Orange, "Not Answering", "Check that it’s on and on the same network as this PC, and that the IP is right."),
+            KlangPhase.VersionRefused => (Ui.Orange, "Version Refused", Processor.Failure ?? ""),
             _ => (Ui.Red, "Can’t Connect", Processor.Failure ?? ""),
         };
         yield return Ui.Row(0, ConsoleMetersView.Dot(color), Ui.Text(title, 13, 600));
@@ -128,7 +128,7 @@ internal sealed class KlangPanel : UserControl
         var gain = Ui.Text(channel.GainDb > -100 ? KlangWrite.Db(channel.GainDb) : "Off", 11, 400, channel.IsMuted ? Ui.Tertiary : Ui.Secondary);
         (gain.Width, gain.TextAlignment) = (64, TextAlignment.Right);
         var end = Ui.Row(6);
-        if (channel.IsSoloed) end.Children.Add(Badge("S", "Soloed", Brushes.Gold));
+        if (channel.IsSoloed) end.Children.Add(Badge("S", "Soloed", Ui.Gold));
         if (channel.IsMuted) end.Children.Add(Badge("M", "Muted", Ui.Red));
         end.Children.Add(gain);
         return Ui.Split(Numbered(channel.Input, channel.Name.Length > 0 ? channel.Name : $"Input {channel.Input}", mark), end);
@@ -210,7 +210,7 @@ internal sealed class KlangPanel : UserControl
         {
             var (icon, color) = entry.Status switch
             {
-                KlangChangeStatus.Confirmed => (Icons.CheckCircle, Ui.Green), KlangChangeStatus.NotApplied or KlangChangeStatus.NotSent => (Icons.Warning, NodeCard.Orange),
+                KlangChangeStatus.Confirmed => (Icons.CheckCircle, Ui.Green), KlangChangeStatus.NotApplied or KlangChangeStatus.NotSent => (Icons.Warning, Ui.Orange),
                 KlangChangeStatus.Unconfirmed => (Icons.Help, Ui.Secondary), KlangChangeStatus.Delivered => (Icons.ArrowRight, Ui.Secondary), _ => (Icons.Clock, Ui.Secondary),
             };
             var mark = Ui.Icon(icon, 13, color);

@@ -98,6 +98,13 @@ public sealed class GraphSources(SharedValueStore? values = null)
     public string RenderTile(string text, AutomationGraph? graph, DateTime now) => text.Contains('#') || text.Contains('{')
         ? tileTokens.Replace(text, m => TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now) ?? m.Value) : text;
 
+    /// <summary>Puts values into a tile's text, each with the look of the token it takes the place of.</summary>
+    public void RenderTile(RichText text, AutomationGraph? graph, DateTime now)
+    {
+        foreach (var m in tileTokens.Matches(text.Text).Reverse())
+            if (TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now) is { } value) text.Replace(m.Index, m.Length, value, text.FormatAt(m.Index));
+    }
+
     private string? TileValue(string token, AutomationGraph? graph, DateTime now)
     {
         token = token.Trim();

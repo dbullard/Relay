@@ -22,7 +22,7 @@ public sealed class TileText(TileModel tile, double usualSize = 24, int usualWei
     /// <summary>One line that ends in "…" when it doesn't fit.</summary>
     public TextBlock Line(string text, double size, int weight = 400, IBrush? color = null)
     {
-        var line = Ui.Text(Caps(text), size, weight, color ?? Primary);
+        var line = OnBlack.Text(Caps(text), size, weight, color ?? Primary);
         line.TextTrimming = TextTrimming.CharacterEllipsis;
         return line;
     }
@@ -106,9 +106,9 @@ public abstract class GearView : Decorator
     /// <summary>"Offline · 12s ago", for a header with no room for the whole badge.</summary>
     protected static StackPanel StatusBadge(string word, TimeSpan? age, bool offline, double size)
     {
-        var color = offline ? Ui.Red : Brushes.Orange;
-        var row = Ui.Row(4, Ui.Icon(offline ? Icons.CloudOff : Icons.Clock, size, color), Ui.Text(word, size, 600, Brushes.White));
-        if (age is { } a) row.Children.Add(Ui.Text(Ago(a), size, 400, Ui.Secondary));
+        var color = offline ? OnBlack.Red : Brushes.Orange;
+        var row = OnBlack.Row(4, OnBlack.Icon(offline ? Icons.CloudOff : Icons.Clock, size, color), OnBlack.Text(word, size, 600, Brushes.White));
+        if (age is { } a) row.Children.Add(OnBlack.Text(Ago(a), size, 400, OnBlack.Secondary));
         return row;
     }
 

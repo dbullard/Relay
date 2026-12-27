@@ -12,6 +12,34 @@ namespace Relay.Desktop;
 public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
+
+    /// <summary>Only adds one device, and then says it's done.</summary>
+    public DeviceSettingsPage(Gear gear, IMidiPorts midi, Action done) : this(gear, midi)
+    {
+        Done = done;
+        Edit(New(), true);
+    }
+
+    protected override Button Finder
+    {
+        get
+        {
+            var find = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Wireless, 12), Ui.Text("Scan Network…", 13, 500)), () =>
+            {
+                Instead = new NetworkScanView(Gear, Close, () => { Close(); Edit(New(), true); });
+                Refresh();
+            }, "Find consoles and wireless receivers on this network", 7, Ui.Fill);
+            AutomationProperties.SetName(find, "Scan Network…");
+            return find;
+
+            void Close()
+            {
+                Instead = null;
+                Refresh();
+                foreach (var item in Items) Check(item);
+            }
+        }
+    }
     private string? password;
     private bool? sendsSnippets;
     private string? drawn;
@@ -22,12 +50,12 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
     protected override string AddLabel => "Add Device";
     protected override string Heading => "Devices";
     protected override string Intro => "Add the mixers, wireless receivers and lighting consoles Relay should talk to. Modules show their status, and automations send to them.";
-    protected override string Empty => "No Devices Yet. Add a device by IP address.";
+    protected override string Empty => "No Devices Yet. Scan your network to find mixers and wireless receivers, or add a device by IP address.";
     protected override string Footnote => "Click a device to edit it. This list stays on this PC: a dashboard only remembers which device each tile shows.";
 
     protected override Button Help => SettingsPanel.Help("How to add devices", "Add Devices",
         "Relay reads Shure and Sennheiser wireless, KLANG processors, and meters from X32, M32, WING and DiGiCo consoles. Automations can send to those, to Allen & Heath, Yamaha and Avid consoles, and to Vista lighting.",
-        "1. Give this PC a wired connection to the same network as the device.\n2. Add the device with its IP address, and pick its model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
+        "1. Give this PC a wired connection to the same network as the device.\n2. Scan Network finds most of them. Add the rest by IP address, and pick their model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
         + "4. On a Sennheiser receiver, turn on third-party access where it has that setting.\n5. The first time, Windows may ask to let Relay through its firewall. Allow it, or answers can't come back.");
 
     protected override IReadOnlyList<DeviceProfile> Items =>
@@ -153,6 +181,7 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
             fields.Add(Port("Relay sends to port", item.Endpoint.Port, port => item.Endpoint = item.Endpoint with { Port = port }));
             fields.Add(Port("Relay listens on port", item.DigicoReplyPort, port => item.DigicoReplyPort = port));
             fields.Add(Note($"On the console, under Setup > External Control, add a DiGiCo Pad device with this PC's IP address. Set its Rcv to {item.Endpoint.Port} and Send to {item.DigicoReplyPort}, load the command set for your console and save. The console enables one DiGiCo Pad device at a time."));
+            fields.Add(new DigicoShareCard(Gear, item));
         }
         else if (item.Kind == DeviceProfile.Klang) fields.Add(Note("Relay sends to port 9110 and listens on a free port of its own, so KLANG:app can run on this PC too."));
 
@@ -291,7 +320,7 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
     private IEnumerable<Control> Yamaha(JsonObject json, Action<Action> change)
     {
         yield return Note("MIDI-only Yamaha console. Scene recall uses Program Change mapping.");
-        yield return Wide("MIDI Output", NodeForm.MidiDevice(midi, json.Int("yamahaMidiOutputDestinationID"), v =>
+        yield return Wide("MIDI Output", NodeForm.MidiDevice(Ui, midi, json.Int("yamahaMidiOutputDestinationID"), v =>
         {
             if (v is null) json.Remove("yamahaMidiOutputDestinationID");
             else json["yamahaMidiOutputDestinationID"] = v;

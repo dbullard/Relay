@@ -2,30 +2,30 @@
   "version": 5,
   "tabs": [
     {
-      "id": "DBAEDA0F-C1BA-4A12-80F5-B1FC3337893F",
+      "id": "114689A0-B5C2-4483-9AAB-8004177707E5",
       "name": "Tab 1",
       "tiles": [
         {
-          "id": "8E663B39-48BA-456F-B1E0-7DBC2AFC9A7F",
+          "id": "7CBF6334-5046-4AA7-B0FD-EAADE6C303D3",
           "name": "Tile 1",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A",
+              "id": "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C",
               "kind": {
                 "type": "button",
                 "button": {
-                  "id": "C266A939-5F01-4DE8-B1E0-45D933EC99AC",
+                  "id": "0B5AE41F-CBC2-450C-B704-F931AB483131",
                   "buttons": [
                     {
-                      "id": "2857C39A-09D5-453E-9222-4135EBC11F4F",
+                      "id": "1AADCA55-61CD-40EF-8167-65E13BAB52DB",
                       "title": "Walk-in",
                       "subtitle": "",
                       "actions": [
                         {
-                          "id": "8270C981-2FA1-4F71-BFC7-978FD53EEA4F",
+                          "id": "8B0525E6-1C0A-4C3A-BC7A-2098D74D8DF3",
                           "action": {
                             "type": "internalCommand",
                             "internalCommand": "selectNextTab"
@@ -36,7 +36,7 @@
                           }
                         },
                         {
-                          "id": "7179C6EE-CCC9-4CBD-A3DD-40CA32695616",
+                          "id": "A91DEE08-226F-46A5-81FC-5A9AAF80B63D",
                           "action": {
                             "type": "osc",
                             "osc": {
@@ -57,7 +57,7 @@
                           }
                         },
                         {
-                          "id": "59C6450C-F6B9-4235-9C6D-3720EB97650D",
+                          "id": "3DC8B688-B8F8-45C9-A169-1404F922B5CE",
                           "action": {
                             "type": "midi",
                             "midi": {
@@ -143,16 +143,16 @@
                       }
                     },
                     {
-                      "id": "8751025A-9641-4313-A32A-4E133FCCC9FE",
+                      "id": "42F942E1-4A6C-4F2C-A9D4-893EBF5E8C40",
                       "title": "Stop",
                       "subtitle": "",
                       "actions": [
                         {
-                          "id": "EC29A8D9-86FA-4490-83F4-6D52A39E7597",
+                          "id": "BB224C5C-1C75-4B2F-91AE-E8E4DE641FE2",
                           "action": {
                             "type": "klang",
                             "klang": {
-                              "id": "AAEE68FB-3B26-462B-9636-6EB29B64F2BE",
+                              "id": "5A8D350A-F822-466F-97CD-E56D58E24788",
                               "kind": "cue",
                               "mix": 1,
                               "input": 1,
@@ -170,7 +170,7 @@
                           }
                         },
                         {
-                          "id": "3C9B7122-437B-404B-97B2-25FE096A54B5",
+                          "id": "D7250C42-F592-4521-83DC-87F1E77093FC",
                           "action": {
                             "type": "music",
                             "music": {
@@ -188,7 +188,7 @@
                           }
                         },
                         {
-                          "id": "8F091922-6002-44C3-A701-CD94C502E43C",
+                          "id": "A7EB7678-FE74-427A-A031-5B515C8A4E3F",
                           "action": {
                             "type": "companion",
                             "companion": {
@@ -319,9 +319,9 @@
     1080
   ],
   "universalGraph": {
-    "id": "DC577D9F-9A8E-45A0-8863-C09C6E316C59",
+    "id": "7311E136-96FA-4040-95F0-413BA2A63AEF",
     "tileLayouts": [
-      "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A",
+      "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C",
       {
         "pinned": false,
         "collapsed": false,
@@ -330,7 +330,7 @@
           "y": 200
         }
       },
-      "7A1761D1-0FC4-4DE3-B23A-259587FED1A9",
+      "0AC7F798-10D3-40DE-AA71-934B7C75AC90",
       {
         "pinned": false,
         "collapsed": false,
@@ -339,7 +339,7 @@
           "y": 300
         }
       },
-      "2B68D119-A16E-41E2-A55C-EEE9D226C971",
+      "FEB6AC6C-9DF2-46DE-AC08-214411D678B2",
       {
         "pinned": false,
         "collapsed": false,
@@ -348,7 +348,7 @@
           "y": 300
         }
       },
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30",
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44",
       {
         "pinned": false,
         "collapsed": false,
@@ -357,7 +357,7 @@
           "y": 300
         }
       },
-      "0D955A6A-D7BB-497E-8171-8771C6326059",
+      "F03B1EF7-0435-4CB7-968D-4ADF258DA2CE",
       {
         "pinned": false,
         "collapsed": false,
@@ -366,7 +366,7 @@
           "y": 300
         }
       },
-      "AA43C96D-8E54-446B-86B1-9695574C34AF",
+      "E48D47F8-C7C5-4423-AF5A-D897A6B5ACA2",
       {
         "pinned": false,
         "collapsed": false,
@@ -375,7 +375,7 @@
           "y": 300
         }
       },
-      "E8E40DFF-CEB6-4B8B-B909-85C9F001B5B4",
+      "CBA3F7A5-591C-4AA6-A5AC-C9F8B4CA130B",
       {
         "pinned": false,
         "collapsed": false,
@@ -384,7 +384,7 @@
           "y": 700
         }
       },
-      "0F09966E-347A-4E2B-ADB9-86FCA503B865",
+      "E1826DDD-361A-4544-A7D4-DB85500A7FE3",
       {
         "pinned": false,
         "collapsed": false,
@@ -393,7 +393,7 @@
           "y": 700
         }
       },
-      "B69AE051-21A0-4263-9395-F9EC41B1CC8F",
+      "CF7AB6F0-3511-4488-98B0-87F5E813C311",
       {
         "pinned": false,
         "collapsed": false,
@@ -402,7 +402,7 @@
           "y": 700
         }
       },
-      "40EAE1EC-53BB-4543-8035-51F3C6905CC5",
+      "5253B068-D66D-4F88-849A-6B856EAC48D8",
       {
         "pinned": false,
         "collapsed": false,
@@ -411,7 +411,7 @@
           "y": 700
         }
       },
-      "69EFF104-34E8-4787-B084-A9BBAE6F1FFB",
+      "357ECC68-C73D-4EA7-AD0E-D58D66588588",
       {
         "pinned": false,
         "collapsed": false,
@@ -420,7 +420,7 @@
           "y": 700
         }
       },
-      "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
+      "ED9AB4B5-D4F4-472C-9384-D0E018077146",
       {
         "pinned": false,
         "collapsed": false,
@@ -429,7 +429,7 @@
           "y": 1100
         }
       },
-      "152EFA33-AE76-4D68-A970-0E13D349D303",
+      "B8C987D4-AE25-494E-B984-9CC137AFB4F0",
       {
         "pinned": false,
         "collapsed": false,
@@ -438,7 +438,7 @@
           "y": 1100
         }
       },
-      "51722D80-FBCA-4F82-8D9B-E4C06A87CC86",
+      "89E84720-D40B-4AEB-8A35-0702516B8343",
       {
         "pinned": false,
         "collapsed": false,
@@ -447,7 +447,7 @@
           "y": 1100
         }
       },
-      "DA5A4FC2-5E4E-4971-818E-B40BCD4D8D33",
+      "F099E8D3-AF07-4C65-AD8B-B16572B3CAF2",
       {
         "pinned": false,
         "collapsed": false,
@@ -456,7 +456,7 @@
           "y": 1100
         }
       },
-      "DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8",
+      "01269882-CE03-4B08-9298-97D6FCD18737",
       {
         "pinned": false,
         "collapsed": false,
@@ -465,7 +465,7 @@
           "y": 1100
         }
       },
-      "CC116E0E-B21D-425C-8690-14F81C332C5B",
+      "ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
       {
         "pinned": false,
         "collapsed": false,
@@ -474,7 +474,7 @@
           "y": 1500
         }
       },
-      "E8A18939-E181-4195-A6C3-B693B42252A6",
+      "2DC1382D-9C08-4FE2-8D33-183B5D8F0B58",
       {
         "pinned": false,
         "collapsed": false,
@@ -483,7 +483,7 @@
           "y": 1500
         }
       },
-      "1646F8AB-0150-40B5-B2DF-8C98C6303517",
+      "24CAE070-CE98-407C-A1C9-44FCDF1716BE",
       {
         "pinned": false,
         "collapsed": false,
@@ -492,7 +492,7 @@
           "y": 1500
         }
       },
-      "EC0B88C4-4D66-4374-BB9B-C66EB6D2B9AC",
+      "722FE377-7EEA-456F-AF83-14F6E7C78D80",
       {
         "pinned": false,
         "collapsed": false,
@@ -501,7 +501,7 @@
           "y": 1500
         }
       },
-      "F3E99F54-DF6C-41D0-A62A-586871C339EE",
+      "CDFB8A54-65F0-4A41-AB2E-AB1AF3A797A6",
       {
         "pinned": false,
         "collapsed": false,
@@ -510,7 +510,7 @@
           "y": 1500
         }
       },
-      "7E0B0D21-1FF9-4359-B7D7-3EED21F90E3B",
+      "7C031C14-13CB-4751-811F-071E7370E012",
       {
         "pinned": false,
         "collapsed": false,
@@ -519,7 +519,7 @@
           "y": 1900
         }
       },
-      "C96D4725-5CCC-48FF-B536-85E4DE0B216D",
+      "109F03B8-4912-44EE-8A52-134BF145BC62",
       {
         "pinned": false,
         "collapsed": false,
@@ -528,7 +528,7 @@
           "y": 1900
         }
       },
-      "A6057643-4281-4383-93BE-0350D729FA59",
+      "D1CDC22B-0783-49AF-B741-FFC2411A8685",
       {
         "pinned": false,
         "collapsed": false,
@@ -537,7 +537,7 @@
           "y": 1900
         }
       },
-      "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+      "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
       {
         "pinned": false,
         "collapsed": false,
@@ -546,7 +546,7 @@
           "y": 1900
         }
       },
-      "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9",
+      "3A525077-157D-458A-8418-98DC7A70E2E6",
       {
         "pinned": false,
         "collapsed": false,
@@ -555,7 +555,7 @@
           "y": 1900
         }
       },
-      "1144F753-DAFA-44DB-8109-DDC5F6A1678E",
+      "50D7D4F3-0F0D-4260-9979-DAB2F705CB23",
       {
         "pinned": false,
         "collapsed": false,
@@ -564,7 +564,7 @@
           "y": 2300
         }
       },
-      "EEB51635-1D86-43E1-8EE4-D232970937A0",
+      "633C245E-2E02-4C3E-88F8-E55A1BE4CD42",
       {
         "pinned": false,
         "collapsed": false,
@@ -573,7 +573,7 @@
           "y": 2300
         }
       },
-      "D5B29D91-D821-4EE5-8699-03940A953F06",
+      "2B65B4E5-6572-44EC-A622-A959C6B9C411",
       {
         "pinned": false,
         "collapsed": false,
@@ -582,7 +582,7 @@
           "y": 2300
         }
       },
-      "2134D555-C12A-40F1-817F-CDE0864B8167",
+      "8C447C13-3003-49F0-85AE-BB6A1E1C6415",
       {
         "pinned": false,
         "collapsed": false,
@@ -591,7 +591,7 @@
           "y": 2300
         }
       },
-      "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
+      "538001CB-82FF-4A36-8297-61CDC15690D4",
       {
         "pinned": false,
         "collapsed": false,
@@ -600,7 +600,7 @@
           "y": 2300
         }
       },
-      "97E23EBB-ECF7-4311-AA7B-3CBC6AB65439",
+      "0FA4B4BE-B1EB-4A48-B58C-3F1B9920FF31",
       {
         "pinned": false,
         "collapsed": false,
@@ -609,7 +609,7 @@
           "y": 2700
         }
       },
-      "DDCF3B05-3413-4620-9CA8-A5D817B07FCE",
+      "B87B6310-FF91-42C7-8235-D04AB915B9B9",
       {
         "pinned": false,
         "collapsed": false,
@@ -618,7 +618,7 @@
           "y": 2700
         }
       },
-      "AC7B90A6-2064-472E-AB20-F89CED98A990",
+      "FEDBD911-965A-46B5-AE61-7A0A79C5C1F9",
       {
         "pinned": false,
         "collapsed": false,
@@ -627,7 +627,7 @@
           "y": 2700
         }
       },
-      "E53D201B-CE3F-4A87-8AF8-B3E85D7EA37D",
+      "710AD31E-6CC6-42F4-84B2-56F1A6C04C27",
       {
         "pinned": false,
         "collapsed": false,
@@ -636,7 +636,7 @@
           "y": 2700
         }
       },
-      "FDB21911-8D2A-4156-BF5B-CBC95AB230A6",
+      "BEEB260C-DA1C-473E-A5FC-24998CB75C26",
       {
         "pinned": false,
         "collapsed": false,
@@ -645,7 +645,7 @@
           "y": 2700
         }
       },
-      "B167FEF0-BE27-4E36-B316-C491B8AB7580",
+      "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
       {
         "pinned": false,
         "collapsed": false,
@@ -654,7 +654,7 @@
           "y": 3100
         }
       },
-      "BCEC04D4-7BBA-4A04-A668-1010040AC932",
+      "92285C2F-4B61-4E7B-9624-CE5256D1EE61",
       {
         "pinned": false,
         "collapsed": false,
@@ -663,7 +663,7 @@
           "y": 3100
         }
       },
-      "7D6FA7AF-EB77-4350-B478-9C4C7231E2F8",
+      "D66C8E1A-3F8B-42F9-8A30-43B25461039A",
       {
         "pinned": false,
         "collapsed": false,
@@ -672,7 +672,7 @@
           "y": 3100
         }
       },
-      "482CE598-0C39-4C33-BAFD-D740F4E4B943",
+      "3DEC0F07-3CDE-4483-813F-FAFF13EC506A",
       {
         "pinned": false,
         "collapsed": false,
@@ -681,7 +681,7 @@
           "y": 3100
         }
       },
-      "D3B357FB-840A-4321-9043-B88802AA33DA",
+      "4EF39DCD-EC7E-48FE-BA2D-3CB8E8D4FDF2",
       {
         "pinned": false,
         "collapsed": false,
@@ -690,7 +690,7 @@
           "y": 3100
         }
       },
-      "6CFA4635-16AE-49C4-96BE-F00A57B789B6",
+      "FC965DF5-CEFC-4340-9747-2E259A05F580",
       {
         "pinned": false,
         "collapsed": false,
@@ -699,7 +699,7 @@
           "y": 3500
         }
       },
-      "5089ED01-B5EC-4281-8F1B-6548DEBD8171",
+      "6654E2BE-C9C2-4A9E-ACBD-47832E423702",
       {
         "pinned": false,
         "collapsed": false,
@@ -708,7 +708,7 @@
           "y": 3500
         }
       },
-      "21D5F24D-7840-4A39-883A-49A9DFF3EC05",
+      "97A94140-E7C2-48A8-9FAA-3AFCAC0AEC2E",
       {
         "pinned": false,
         "collapsed": false,
@@ -717,7 +717,7 @@
           "y": 3500
         }
       },
-      "5C00645E-5C7D-4693-AAA6-79342ADAD923",
+      "A8134B30-2FF0-4306-A531-E84E7C1D978F",
       {
         "pinned": false,
         "collapsed": false,
@@ -726,7 +726,7 @@
           "y": 3500
         }
       },
-      "2F53C267-767F-4DAC-8BAB-C73B743FC9B1",
+      "DC302371-D065-42E7-9FCC-44A2806AFE7C",
       {
         "pinned": false,
         "collapsed": false,
@@ -735,7 +735,7 @@
           "y": 3500
         }
       },
-      "326FCFE8-73E9-4C27-BE6B-85BAA346AFB4",
+      "5A95F9AC-A82D-430E-B6C8-25599C9446F3",
       {
         "pinned": false,
         "collapsed": false,
@@ -744,7 +744,7 @@
           "y": 3900
         }
       },
-      "40CBE5D4-DAE9-4C2D-9859-FC38975760BB",
+      "B015E07A-0191-4B59-9A42-A8B3D2DEA7A5",
       {
         "pinned": false,
         "collapsed": false,
@@ -753,7 +753,7 @@
           "y": 3900
         }
       },
-      "E6121820-0C27-4B84-BA15-10DE518C116D",
+      "3772D420-990D-42C8-AB53-7390EF8096AF",
       {
         "pinned": false,
         "collapsed": false,
@@ -765,351 +765,351 @@
     ],
     "moduleGroupNodeInstances": [
       {
-        "id": "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A",
+        "id": "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C",
         "groupKey": "moduleGroup.button"
       },
       {
-        "id": "7A1761D1-0FC4-4DE3-B23A-259587FED1A9",
+        "id": "0AC7F798-10D3-40DE-AA71-934B7C75AC90",
         "groupKey": "moduleGroup.appState"
       },
       {
-        "id": "2B68D119-A16E-41E2-A55C-EEE9D226C971",
+        "id": "FEB6AC6C-9DF2-46DE-AC08-214411D678B2",
         "groupKey": "action.companion"
       },
       {
-        "id": "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30",
+        "id": "C6A63146-DC46-4E5E-A4B9-5601A5B09B44",
         "groupKey": "destination.console"
       },
       {
-        "id": "0D955A6A-D7BB-497E-8171-8771C6326059",
+        "id": "F03B1EF7-0435-4CB7-968D-4ADF258DA2CE",
         "groupKey": "source.consoleImport"
       },
       {
-        "id": "AA43C96D-8E54-446B-86B1-9695574C34AF",
+        "id": "E48D47F8-C7C5-4423-AF5A-D897A6B5ACA2",
         "groupKey": "utility.counter"
       },
       {
-        "id": "E8E40DFF-CEB6-4B8B-B909-85C9F001B5B4",
+        "id": "CBA3F7A5-591C-4AA6-A5AC-C9F8B4CA130B",
         "groupKey": "source.currentTime"
       },
       {
-        "id": "0F09966E-347A-4E2B-ADB9-86FCA503B865",
+        "id": "E1826DDD-361A-4544-A7D4-DB85500A7FE3",
         "groupKey": "moduleGroup.dawTransportTrigger"
       },
       {
-        "id": "B69AE051-21A0-4263-9395-F9EC41B1CC8F",
+        "id": "CF7AB6F0-3511-4488-98B0-87F5E813C311",
         "groupKey": "moduleGroup.dbThreshold"
       },
       {
-        "id": "40EAE1EC-53BB-4543-8035-51F3C6905CC5",
+        "id": "5253B068-D66D-4F88-849A-6B856EAC48D8",
         "groupKey": "utility.delay"
       },
       {
-        "id": "69EFF104-34E8-4787-B084-A9BBAE6F1FFB",
+        "id": "357ECC68-C73D-4EA7-AD0E-D58D66588588",
         "groupKey": "action.httpRequest"
       },
       {
-        "id": "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
+        "id": "ED9AB4B5-D4F4-472C-9384-D0E018077146",
         "groupKey": "utility.condition"
       },
       {
-        "id": "152EFA33-AE76-4D68-A970-0E13D349D303",
+        "id": "B8C987D4-AE25-494E-B984-9CC137AFB4F0",
         "groupKey": "action.appControl"
       },
       {
-        "id": "51722D80-FBCA-4F82-8D9B-E4C06A87CC86",
+        "id": "89E84720-D40B-4AEB-8A35-0702516B8343",
         "groupKey": "moduleGroup.keystrokeTrigger"
       },
       {
-        "id": "DA5A4FC2-5E4E-4971-818E-B40BCD4D8D33",
+        "id": "F099E8D3-AF07-4C65-AD8B-B16572B3CAF2",
         "groupKey": "action.klang"
       },
       {
-        "id": "DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8",
+        "id": "01269882-CE03-4B08-9298-97D6FCD18737",
         "groupKey": "utility.latch"
       },
       {
-        "id": "CC116E0E-B21D-425C-8690-14F81C332C5B",
+        "id": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
         "groupKey": "moduleGroup.manualTrigger"
       },
       {
-        "id": "E8A18939-E181-4195-A6C3-B693B42252A6",
+        "id": "2DC1382D-9C08-4FE2-8D33-183B5D8F0B58",
         "groupKey": "utility.merge"
       },
       {
-        "id": "1646F8AB-0150-40B5-B2DF-8C98C6303517",
+        "id": "24CAE070-CE98-407C-A1C9-44FCDF1716BE",
         "groupKey": "moduleGroup.midiReceive"
       },
       {
-        "id": "EC0B88C4-4D66-4374-BB9B-C66EB6D2B9AC",
+        "id": "722FE377-7EEA-456F-AF83-14F6E7C78D80",
         "groupKey": "action.midiSend"
       },
       {
-        "id": "F3E99F54-DF6C-41D0-A62A-586871C339EE",
+        "id": "CDFB8A54-65F0-4A41-AB2E-AB1AF3A797A6",
         "groupKey": "moduleGroup.musicPlayer"
       },
       {
-        "id": "7E0B0D21-1FF9-4359-B7D7-3EED21F90E3B",
+        "id": "7C031C14-13CB-4751-811F-071E7370E012",
         "groupKey": "action.musicPlayer"
       },
       {
-        "id": "C96D4725-5CCC-48FF-B536-85E4DE0B216D",
+        "id": "109F03B8-4912-44EE-8A52-134BF145BC62",
         "groupKey": "action.notify"
       },
       {
-        "id": "A6057643-4281-4383-93BE-0350D729FA59",
+        "id": "D1CDC22B-0783-49AF-B741-FFC2411A8685",
         "groupKey": "moduleGroup.oscReceive"
       },
       {
-        "id": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+        "id": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
         "groupKey": "action.oscSend"
       },
       {
-        "id": "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9",
+        "id": "3A525077-157D-458A-8418-98DC7A70E2E6",
         "groupKey": "moduleGroup.person"
       },
       {
-        "id": "1144F753-DAFA-44DB-8109-DDC5F6A1678E",
+        "id": "50D7D4F3-0F0D-4260-9979-DAB2F705CB23",
         "groupKey": "moduleGroup.pcoItemChanged"
       },
       {
-        "id": "EEB51635-1D86-43E1-8EE4-D232970937A0",
+        "id": "633C245E-2E02-4C3E-88F8-E55A1BE4CD42",
         "groupKey": "moduleGroup.pco"
       },
       {
-        "id": "D5B29D91-D821-4EE5-8699-03940A953F06",
+        "id": "2B65B4E5-6572-44EC-A622-A959C6B9C411",
         "groupKey": "moduleGroup.proPresenterTrigger"
       },
       {
-        "id": "2134D555-C12A-40F1-817F-CDE0864B8167",
+        "id": "8C447C13-3003-49F0-85AE-BB6A1E1C6415",
         "groupKey": "action.proPresenterTrigger"
       },
       {
-        "id": "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
+        "id": "538001CB-82FF-4A36-8297-61CDC15690D4",
         "groupKey": "utility.repeater"
       },
       {
-        "id": "97E23EBB-ECF7-4311-AA7B-3CBC6AB65439",
+        "id": "0FA4B4BE-B1EB-4A48-B58C-3F1B9920FF31",
         "groupKey": "action.resolumeTrigger"
       },
       {
-        "id": "DDCF3B05-3413-4620-9CA8-A5D817B07FCE",
+        "id": "B87B6310-FF91-42C7-8235-D04AB915B9B9",
         "groupKey": "source.roster"
       },
       {
-        "id": "AC7B90A6-2064-472E-AB20-F89CED98A990",
+        "id": "FEDBD911-965A-46B5-AE61-7A0A79C5C1F9",
         "groupKey": "action.sendAllConsoles"
       },
       {
-        "id": "E53D201B-CE3F-4A87-8AF8-B3E85D7EA37D",
+        "id": "710AD31E-6CC6-42F4-84B2-56F1A6C04C27",
         "groupKey": "moduleGroup.sennheiser"
       },
       {
-        "id": "FDB21911-8D2A-4156-BF5B-CBC95AB230A6",
+        "id": "BEEB260C-DA1C-473E-A5FC-24998CB75C26",
         "groupKey": "action.sennheiserSend"
       },
       {
-        "id": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
+        "id": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
         "groupKey": "utility.sequence"
       },
       {
-        "id": "BCEC04D4-7BBA-4A04-A668-1010040AC932",
+        "id": "92285C2F-4B61-4E7B-9624-CE5256D1EE61",
         "groupKey": "action.setVariable"
       },
       {
-        "id": "7D6FA7AF-EB77-4350-B478-9C4C7231E2F8",
+        "id": "D66C8E1A-3F8B-42F9-8A30-43B25461039A",
         "groupKey": "moduleGroup.shure"
       },
       {
-        "id": "482CE598-0C39-4C33-BAFD-D740F4E4B943",
+        "id": "3DEC0F07-3CDE-4483-813F-FAFF13EC506A",
         "groupKey": "action.shureSend"
       },
       {
-        "id": "D3B357FB-840A-4321-9043-B88802AA33DA",
+        "id": "4EF39DCD-EC7E-48FE-BA2D-3CB8E8D4FDF2",
         "groupKey": "action.smartLightControl"
       },
       {
-        "id": "6CFA4635-16AE-49C4-96BE-F00A57B789B6",
+        "id": "FC965DF5-CEFC-4340-9747-2E259A05F580",
         "groupKey": "source.staticLabel"
       },
       {
-        "id": "5089ED01-B5EC-4281-8F1B-6548DEBD8171",
+        "id": "6654E2BE-C9C2-4A9E-ACBD-47832E423702",
         "groupKey": "moduleGroup.time"
       },
       {
-        "id": "21D5F24D-7840-4A39-883A-49A9DFF3EC05",
+        "id": "97A94140-E7C2-48A8-9FAA-3AFCAC0AEC2E",
         "groupKey": "moduleGroup.timecodeTrigger"
       },
       {
-        "id": "5C00645E-5C7D-4693-AAA6-79342ADAD923",
+        "id": "A8134B30-2FF0-4306-A531-E84E7C1D978F",
         "groupKey": "utility.toggle"
       },
       {
-        "id": "2F53C267-767F-4DAC-8BAB-C73B743FC9B1",
+        "id": "DC302371-D065-42E7-9FCC-44A2806AFE7C",
         "groupKey": "moduleGroup.valueTrigger"
       },
       {
-        "id": "326FCFE8-73E9-4C27-BE6B-85BAA346AFB4",
+        "id": "5A95F9AC-A82D-430E-B6C8-25599C9446F3",
         "groupKey": "utility.variable"
       },
       {
-        "id": "40CBE5D4-DAE9-4C2D-9859-FC38975760BB",
+        "id": "B015E07A-0191-4B59-9A42-A8B3D2DEA7A5",
         "groupKey": "destination.vista"
       },
       {
-        "id": "E6121820-0C27-4B84-BA15-10DE518C116D",
+        "id": "3772D420-990D-42C8-AB53-7390EF8096AF",
         "groupKey": "source.wirelessImport"
       }
     ],
     "nodeIdByPortId": {
-      "node:873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A": "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A",
-      "node:7A1761D1-0FC4-4DE3-B23A-259587FED1A9": "7A1761D1-0FC4-4DE3-B23A-259587FED1A9",
-      "node:2B68D119-A16E-41E2-A55C-EEE9D226C971": "2B68D119-A16E-41E2-A55C-EEE9D226C971",
-      "node:BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30",
-      "node:0D955A6A-D7BB-497E-8171-8771C6326059": "0D955A6A-D7BB-497E-8171-8771C6326059",
-      "node:AA43C96D-8E54-446B-86B1-9695574C34AF": "AA43C96D-8E54-446B-86B1-9695574C34AF",
-      "node:E8E40DFF-CEB6-4B8B-B909-85C9F001B5B4": "E8E40DFF-CEB6-4B8B-B909-85C9F001B5B4",
-      "node:0F09966E-347A-4E2B-ADB9-86FCA503B865": "0F09966E-347A-4E2B-ADB9-86FCA503B865",
-      "node:B69AE051-21A0-4263-9395-F9EC41B1CC8F": "B69AE051-21A0-4263-9395-F9EC41B1CC8F",
-      "node:40EAE1EC-53BB-4543-8035-51F3C6905CC5": "40EAE1EC-53BB-4543-8035-51F3C6905CC5",
-      "node:69EFF104-34E8-4787-B084-A9BBAE6F1FFB": "69EFF104-34E8-4787-B084-A9BBAE6F1FFB",
-      "condition:F20CEAED-30B6-49FE-83F0-D0910DD5A978:true": "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
-      "condition:F20CEAED-30B6-49FE-83F0-D0910DD5A978:false": "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
-      "node:F20CEAED-30B6-49FE-83F0-D0910DD5A978": "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
-      "node:152EFA33-AE76-4D68-A970-0E13D349D303": "152EFA33-AE76-4D68-A970-0E13D349D303",
-      "node:51722D80-FBCA-4F82-8D9B-E4C06A87CC86": "51722D80-FBCA-4F82-8D9B-E4C06A87CC86",
-      "node:DA5A4FC2-5E4E-4971-818E-B40BCD4D8D33": "DA5A4FC2-5E4E-4971-818E-B40BCD4D8D33",
-      "node:DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8": "DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8",
-      "node:CC116E0E-B21D-425C-8690-14F81C332C5B": "CC116E0E-B21D-425C-8690-14F81C332C5B",
-      "node:E8A18939-E181-4195-A6C3-B693B42252A6": "E8A18939-E181-4195-A6C3-B693B42252A6",
-      "node:1646F8AB-0150-40B5-B2DF-8C98C6303517": "1646F8AB-0150-40B5-B2DF-8C98C6303517",
-      "node:EC0B88C4-4D66-4374-BB9B-C66EB6D2B9AC": "EC0B88C4-4D66-4374-BB9B-C66EB6D2B9AC",
-      "node:F3E99F54-DF6C-41D0-A62A-586871C339EE": "F3E99F54-DF6C-41D0-A62A-586871C339EE",
-      "node:7E0B0D21-1FF9-4359-B7D7-3EED21F90E3B": "7E0B0D21-1FF9-4359-B7D7-3EED21F90E3B",
-      "node:C96D4725-5CCC-48FF-B536-85E4DE0B216D": "C96D4725-5CCC-48FF-B536-85E4DE0B216D",
-      "node:A6057643-4281-4383-93BE-0350D729FA59": "A6057643-4281-4383-93BE-0350D729FA59",
-      "node:7EE5B183-9445-48AE-8B90-A5A6CA2A1A86": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
-      "node:165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9": "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9",
-      "node:1144F753-DAFA-44DB-8109-DDC5F6A1678E": "1144F753-DAFA-44DB-8109-DDC5F6A1678E",
-      "node:EEB51635-1D86-43E1-8EE4-D232970937A0": "EEB51635-1D86-43E1-8EE4-D232970937A0",
-      "node:D5B29D91-D821-4EE5-8699-03940A953F06": "D5B29D91-D821-4EE5-8699-03940A953F06",
-      "node:2134D555-C12A-40F1-817F-CDE0864B8167": "2134D555-C12A-40F1-817F-CDE0864B8167",
-      "repeater:8321DC92-D1D3-4E0B-A060-79E9D083C7B2:0": "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
-      "repeater:8321DC92-D1D3-4E0B-A060-79E9D083C7B2:1": "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
-      "node:8321DC92-D1D3-4E0B-A060-79E9D083C7B2": "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
-      "node:97E23EBB-ECF7-4311-AA7B-3CBC6AB65439": "97E23EBB-ECF7-4311-AA7B-3CBC6AB65439",
-      "node:DDCF3B05-3413-4620-9CA8-A5D817B07FCE": "DDCF3B05-3413-4620-9CA8-A5D817B07FCE",
-      "node:AC7B90A6-2064-472E-AB20-F89CED98A990": "AC7B90A6-2064-472E-AB20-F89CED98A990",
-      "node:E53D201B-CE3F-4A87-8AF8-B3E85D7EA37D": "E53D201B-CE3F-4A87-8AF8-B3E85D7EA37D",
-      "node:FDB21911-8D2A-4156-BF5B-CBC95AB230A6": "FDB21911-8D2A-4156-BF5B-CBC95AB230A6",
-      "sequence:B167FEF0-BE27-4E36-B316-C491B8AB7580:0": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
-      "sequence:B167FEF0-BE27-4E36-B316-C491B8AB7580:1": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
-      "sequence:B167FEF0-BE27-4E36-B316-C491B8AB7580:2": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
-      "node:B167FEF0-BE27-4E36-B316-C491B8AB7580": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
-      "node:BCEC04D4-7BBA-4A04-A668-1010040AC932": "BCEC04D4-7BBA-4A04-A668-1010040AC932",
-      "node:7D6FA7AF-EB77-4350-B478-9C4C7231E2F8": "7D6FA7AF-EB77-4350-B478-9C4C7231E2F8",
-      "node:482CE598-0C39-4C33-BAFD-D740F4E4B943": "482CE598-0C39-4C33-BAFD-D740F4E4B943",
-      "node:D3B357FB-840A-4321-9043-B88802AA33DA": "D3B357FB-840A-4321-9043-B88802AA33DA",
-      "node:6CFA4635-16AE-49C4-96BE-F00A57B789B6": "6CFA4635-16AE-49C4-96BE-F00A57B789B6",
-      "node:5089ED01-B5EC-4281-8F1B-6548DEBD8171": "5089ED01-B5EC-4281-8F1B-6548DEBD8171",
-      "node:21D5F24D-7840-4A39-883A-49A9DFF3EC05": "21D5F24D-7840-4A39-883A-49A9DFF3EC05",
-      "toggle:5C00645E-5C7D-4693-AAA6-79342ADAD923:on": "5C00645E-5C7D-4693-AAA6-79342ADAD923",
-      "toggle:5C00645E-5C7D-4693-AAA6-79342ADAD923:off": "5C00645E-5C7D-4693-AAA6-79342ADAD923",
-      "node:5C00645E-5C7D-4693-AAA6-79342ADAD923": "5C00645E-5C7D-4693-AAA6-79342ADAD923",
-      "node:2F53C267-767F-4DAC-8BAB-C73B743FC9B1": "2F53C267-767F-4DAC-8BAB-C73B743FC9B1",
-      "node:326FCFE8-73E9-4C27-BE6B-85BAA346AFB4": "326FCFE8-73E9-4C27-BE6B-85BAA346AFB4",
-      "node:40CBE5D4-DAE9-4C2D-9859-FC38975760BB": "40CBE5D4-DAE9-4C2D-9859-FC38975760BB",
-      "node:E6121820-0C27-4B84-BA15-10DE518C116D": "E6121820-0C27-4B84-BA15-10DE518C116D",
-      "button:873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A:8751025A-9641-4313-A32A-4E133FCCC9FE": "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A"
+      "node:E417BB79-3395-43EC-9FFC-13B1CCDE6F8C": "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C",
+      "node:0AC7F798-10D3-40DE-AA71-934B7C75AC90": "0AC7F798-10D3-40DE-AA71-934B7C75AC90",
+      "node:FEB6AC6C-9DF2-46DE-AC08-214411D678B2": "FEB6AC6C-9DF2-46DE-AC08-214411D678B2",
+      "node:C6A63146-DC46-4E5E-A4B9-5601A5B09B44": "C6A63146-DC46-4E5E-A4B9-5601A5B09B44",
+      "node:F03B1EF7-0435-4CB7-968D-4ADF258DA2CE": "F03B1EF7-0435-4CB7-968D-4ADF258DA2CE",
+      "node:E48D47F8-C7C5-4423-AF5A-D897A6B5ACA2": "E48D47F8-C7C5-4423-AF5A-D897A6B5ACA2",
+      "node:CBA3F7A5-591C-4AA6-A5AC-C9F8B4CA130B": "CBA3F7A5-591C-4AA6-A5AC-C9F8B4CA130B",
+      "node:E1826DDD-361A-4544-A7D4-DB85500A7FE3": "E1826DDD-361A-4544-A7D4-DB85500A7FE3",
+      "node:CF7AB6F0-3511-4488-98B0-87F5E813C311": "CF7AB6F0-3511-4488-98B0-87F5E813C311",
+      "node:5253B068-D66D-4F88-849A-6B856EAC48D8": "5253B068-D66D-4F88-849A-6B856EAC48D8",
+      "node:357ECC68-C73D-4EA7-AD0E-D58D66588588": "357ECC68-C73D-4EA7-AD0E-D58D66588588",
+      "condition:ED9AB4B5-D4F4-472C-9384-D0E018077146:true": "ED9AB4B5-D4F4-472C-9384-D0E018077146",
+      "condition:ED9AB4B5-D4F4-472C-9384-D0E018077146:false": "ED9AB4B5-D4F4-472C-9384-D0E018077146",
+      "node:ED9AB4B5-D4F4-472C-9384-D0E018077146": "ED9AB4B5-D4F4-472C-9384-D0E018077146",
+      "node:B8C987D4-AE25-494E-B984-9CC137AFB4F0": "B8C987D4-AE25-494E-B984-9CC137AFB4F0",
+      "node:89E84720-D40B-4AEB-8A35-0702516B8343": "89E84720-D40B-4AEB-8A35-0702516B8343",
+      "node:F099E8D3-AF07-4C65-AD8B-B16572B3CAF2": "F099E8D3-AF07-4C65-AD8B-B16572B3CAF2",
+      "node:01269882-CE03-4B08-9298-97D6FCD18737": "01269882-CE03-4B08-9298-97D6FCD18737",
+      "node:ED67ED02-9840-4DBE-9934-F3B697BCDCE6": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
+      "node:2DC1382D-9C08-4FE2-8D33-183B5D8F0B58": "2DC1382D-9C08-4FE2-8D33-183B5D8F0B58",
+      "node:24CAE070-CE98-407C-A1C9-44FCDF1716BE": "24CAE070-CE98-407C-A1C9-44FCDF1716BE",
+      "node:722FE377-7EEA-456F-AF83-14F6E7C78D80": "722FE377-7EEA-456F-AF83-14F6E7C78D80",
+      "node:CDFB8A54-65F0-4A41-AB2E-AB1AF3A797A6": "CDFB8A54-65F0-4A41-AB2E-AB1AF3A797A6",
+      "node:7C031C14-13CB-4751-811F-071E7370E012": "7C031C14-13CB-4751-811F-071E7370E012",
+      "node:109F03B8-4912-44EE-8A52-134BF145BC62": "109F03B8-4912-44EE-8A52-134BF145BC62",
+      "node:D1CDC22B-0783-49AF-B741-FFC2411A8685": "D1CDC22B-0783-49AF-B741-FFC2411A8685",
+      "node:2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
+      "node:3A525077-157D-458A-8418-98DC7A70E2E6": "3A525077-157D-458A-8418-98DC7A70E2E6",
+      "node:50D7D4F3-0F0D-4260-9979-DAB2F705CB23": "50D7D4F3-0F0D-4260-9979-DAB2F705CB23",
+      "node:633C245E-2E02-4C3E-88F8-E55A1BE4CD42": "633C245E-2E02-4C3E-88F8-E55A1BE4CD42",
+      "node:2B65B4E5-6572-44EC-A622-A959C6B9C411": "2B65B4E5-6572-44EC-A622-A959C6B9C411",
+      "node:8C447C13-3003-49F0-85AE-BB6A1E1C6415": "8C447C13-3003-49F0-85AE-BB6A1E1C6415",
+      "repeater:538001CB-82FF-4A36-8297-61CDC15690D4:0": "538001CB-82FF-4A36-8297-61CDC15690D4",
+      "repeater:538001CB-82FF-4A36-8297-61CDC15690D4:1": "538001CB-82FF-4A36-8297-61CDC15690D4",
+      "node:538001CB-82FF-4A36-8297-61CDC15690D4": "538001CB-82FF-4A36-8297-61CDC15690D4",
+      "node:0FA4B4BE-B1EB-4A48-B58C-3F1B9920FF31": "0FA4B4BE-B1EB-4A48-B58C-3F1B9920FF31",
+      "node:B87B6310-FF91-42C7-8235-D04AB915B9B9": "B87B6310-FF91-42C7-8235-D04AB915B9B9",
+      "node:FEDBD911-965A-46B5-AE61-7A0A79C5C1F9": "FEDBD911-965A-46B5-AE61-7A0A79C5C1F9",
+      "node:710AD31E-6CC6-42F4-84B2-56F1A6C04C27": "710AD31E-6CC6-42F4-84B2-56F1A6C04C27",
+      "node:BEEB260C-DA1C-473E-A5FC-24998CB75C26": "BEEB260C-DA1C-473E-A5FC-24998CB75C26",
+      "sequence:22D5A5AD-A803-424D-BD31-CB4E8B9194CC:0": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
+      "sequence:22D5A5AD-A803-424D-BD31-CB4E8B9194CC:1": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
+      "sequence:22D5A5AD-A803-424D-BD31-CB4E8B9194CC:2": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
+      "node:22D5A5AD-A803-424D-BD31-CB4E8B9194CC": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
+      "node:92285C2F-4B61-4E7B-9624-CE5256D1EE61": "92285C2F-4B61-4E7B-9624-CE5256D1EE61",
+      "node:D66C8E1A-3F8B-42F9-8A30-43B25461039A": "D66C8E1A-3F8B-42F9-8A30-43B25461039A",
+      "node:3DEC0F07-3CDE-4483-813F-FAFF13EC506A": "3DEC0F07-3CDE-4483-813F-FAFF13EC506A",
+      "node:4EF39DCD-EC7E-48FE-BA2D-3CB8E8D4FDF2": "4EF39DCD-EC7E-48FE-BA2D-3CB8E8D4FDF2",
+      "node:FC965DF5-CEFC-4340-9747-2E259A05F580": "FC965DF5-CEFC-4340-9747-2E259A05F580",
+      "node:6654E2BE-C9C2-4A9E-ACBD-47832E423702": "6654E2BE-C9C2-4A9E-ACBD-47832E423702",
+      "node:97A94140-E7C2-48A8-9FAA-3AFCAC0AEC2E": "97A94140-E7C2-48A8-9FAA-3AFCAC0AEC2E",
+      "toggle:A8134B30-2FF0-4306-A531-E84E7C1D978F:on": "A8134B30-2FF0-4306-A531-E84E7C1D978F",
+      "toggle:A8134B30-2FF0-4306-A531-E84E7C1D978F:off": "A8134B30-2FF0-4306-A531-E84E7C1D978F",
+      "node:A8134B30-2FF0-4306-A531-E84E7C1D978F": "A8134B30-2FF0-4306-A531-E84E7C1D978F",
+      "node:DC302371-D065-42E7-9FCC-44A2806AFE7C": "DC302371-D065-42E7-9FCC-44A2806AFE7C",
+      "node:5A95F9AC-A82D-430E-B6C8-25599C9446F3": "5A95F9AC-A82D-430E-B6C8-25599C9446F3",
+      "node:B015E07A-0191-4B59-9A42-A8B3D2DEA7A5": "B015E07A-0191-4B59-9A42-A8B3D2DEA7A5",
+      "node:3772D420-990D-42C8-AB53-7390EF8096AF": "3772D420-990D-42C8-AB53-7390EF8096AF",
+      "button:E417BB79-3395-43EC-9FFC-13B1CCDE6F8C:42F942E1-4A6C-4F2C-A9D4-893EBF5E8C40": "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C"
     },
     "links": [
       {
-        "id": "D6A101FA-B3E1-42D1-BD3A-2161D6BFCCAC",
-        "fromTileId": "873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A",
-        "fromPortId": "button:873F3CE0-9DE4-40CB-947E-BBC7AEC2EC2A:8751025A-9641-4313-A32A-4E133FCCC9FE",
-        "toTileId": "C96D4725-5CCC-48FF-B536-85E4DE0B216D",
-        "toPortId": "node:C96D4725-5CCC-48FF-B536-85E4DE0B216D",
+        "id": "AE408AA9-EF97-46A8-BDCD-A5B4895C9272",
+        "fromTileId": "E417BB79-3395-43EC-9FFC-13B1CCDE6F8C",
+        "fromPortId": "button:E417BB79-3395-43EC-9FFC-13B1CCDE6F8C:42F942E1-4A6C-4F2C-A9D4-893EBF5E8C40",
+        "toTileId": "109F03B8-4912-44EE-8A52-134BF145BC62",
+        "toPortId": "node:109F03B8-4912-44EE-8A52-134BF145BC62",
         "kind": "automation",
         "isEnabled": true
       },
       {
-        "id": "A58C8C4D-387C-4AAD-8146-346D611A5E84",
-        "fromTileId": "CC116E0E-B21D-425C-8690-14F81C332C5B",
-        "fromPortId": "node:CC116E0E-B21D-425C-8690-14F81C332C5B",
-        "toTileId": "DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8",
-        "toPortId": "node:DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8",
+        "id": "8AC4606B-6316-4F58-B00C-DD0489FF8375",
+        "fromTileId": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
+        "fromPortId": "node:ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
+        "toTileId": "01269882-CE03-4B08-9298-97D6FCD18737",
+        "toPortId": "node:01269882-CE03-4B08-9298-97D6FCD18737",
         "kind": "automation",
         "isEnabled": true
       },
       {
-        "id": "C3C9E610-A1CF-4CC7-BCCC-D5E417F6B4D7",
-        "fromTileId": "8321DC92-D1D3-4E0B-A060-79E9D083C7B2",
-        "fromPortId": "repeater:8321DC92-D1D3-4E0B-A060-79E9D083C7B2:1",
-        "toTileId": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
-        "toPortId": "node:7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+        "id": "6745D658-46B2-48B2-996D-890040319E10",
+        "fromTileId": "538001CB-82FF-4A36-8297-61CDC15690D4",
+        "fromPortId": "repeater:538001CB-82FF-4A36-8297-61CDC15690D4:1",
+        "toTileId": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
+        "toPortId": "node:2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
         "kind": "automation",
         "isEnabled": true
       },
       {
-        "id": "3152E614-B68E-42BC-8C40-F26497A58C3D",
-        "fromTileId": "5C00645E-5C7D-4693-AAA6-79342ADAD923",
-        "fromPortId": "toggle:5C00645E-5C7D-4693-AAA6-79342ADAD923:off",
-        "toTileId": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
-        "toPortId": "node:7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+        "id": "B401F8AD-8294-4B27-AE23-BA396D4E1251",
+        "fromTileId": "A8134B30-2FF0-4306-A531-E84E7C1D978F",
+        "fromPortId": "toggle:A8134B30-2FF0-4306-A531-E84E7C1D978F:off",
+        "toTileId": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
+        "toPortId": "node:2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
         "kind": "automation",
         "isEnabled": true
       },
       {
-        "id": "12F5523B-B15B-474C-9CEF-6733EA8D741B",
-        "fromTileId": "B167FEF0-BE27-4E36-B316-C491B8AB7580",
-        "fromPortId": "sequence:B167FEF0-BE27-4E36-B316-C491B8AB7580:1",
-        "toTileId": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
-        "toPortId": "node:7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+        "id": "B643A60A-779F-4647-94A1-DA13B21FB066",
+        "fromTileId": "22D5A5AD-A803-424D-BD31-CB4E8B9194CC",
+        "fromPortId": "sequence:22D5A5AD-A803-424D-BD31-CB4E8B9194CC:1",
+        "toTileId": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
+        "toPortId": "node:2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
         "kind": "automation",
         "isEnabled": true
       },
       {
-        "id": "02211894-78C1-4448-932D-A71665636829",
-        "fromTileId": "F20CEAED-30B6-49FE-83F0-D0910DD5A978",
-        "fromPortId": "condition:F20CEAED-30B6-49FE-83F0-D0910DD5A978:false",
-        "toTileId": "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
-        "toPortId": "node:7EE5B183-9445-48AE-8B90-A5A6CA2A1A86",
+        "id": "29CA0499-30A0-493B-8503-E887E5E7D5A8",
+        "fromTileId": "ED9AB4B5-D4F4-472C-9384-D0E018077146",
+        "fromPortId": "condition:ED9AB4B5-D4F4-472C-9384-D0E018077146:false",
+        "toTileId": "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
+        "toPortId": "node:2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9",
         "kind": "automation",
         "isEnabled": true
       }
     ],
     "appStateTriggerConfigByNodeId": {
-      "7A1761D1-0FC4-4DE3-B23A-259587FED1A9": {
-        "id": "3CF0D019-188C-4F12-80E2-095A54AF40AC",
+      "0AC7F798-10D3-40DE-AA71-934B7C75AC90": {
+        "id": "E79191ED-B5AB-4B25-B1F4-C73EFB7D7341",
         "eventKind": "enterLiveMode",
         "cooldownSeconds": 0
       }
     },
     "companionActionConfigByNodeId": {
-      "2B68D119-A16E-41E2-A55C-EEE9D226C971": {
+      "FEB6AC6C-9DF2-46DE-AC08-214411D678B2": {
         "kind": "setVariable",
         "button": "1/0/3",
         "variableName": "song",
         "variableValue": "#{now_playing}",
-        "profileId": "4C287703-04D1-4E19-9D2A-886BE2209A4C"
+        "profileId": "2F1A6744-71B1-4217-8462-F0F20EE2B395"
       }
     },
     "consoleTriggerSendConfigByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": {
-        "assignmentsTriggerNodeId": "CC116E0E-B21D-425C-8690-14F81C332C5B",
-        "snapshotsTriggerNodeId": "CC116E0E-B21D-425C-8690-14F81C332C5B"
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": {
+        "assignmentsTriggerNodeId": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6",
+        "snapshotsTriggerNodeId": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6"
       }
     },
     "consoleLabelSourceConfigByNodeId": {
-      "0D955A6A-D7BB-497E-8171-8771C6326059": {
-        "id": "47E36437-F6AE-4084-BCEF-E30358A053A0",
+      "F03B1EF7-0435-4CB7-968D-4ADF258DA2CE": {
+        "id": "B4B36AE7-C744-4187-86E8-51BBCCE0CC3E",
         "mode": "allChannels",
         "channelIndex": 1
       }
     },
     "counterNodeConfigByNodeId": {
-      "AA43C96D-8E54-446B-86B1-9695574C34AF": {
-        "id": "3AB9CE0C-C07D-4D89-9B97-7C798490D283",
+      "E48D47F8-C7C5-4423-AF5A-D897A6B5ACA2": {
+        "id": "B29BE65B-581B-48B6-9E6C-ECDC05BD09A8",
         "threshold": 3,
         "currentCount": 0,
         "resetAfterFire": true,
@@ -1117,21 +1117,21 @@
       }
     },
     "currentTimeSourceConfigByNodeId": {
-      "E8E40DFF-CEB6-4B8B-B909-85C9F001B5B4": {
-        "id": "3DD46CFB-6157-44CF-81E8-F3C6128F44E4",
+      "CBA3F7A5-591C-4AA6-A5AC-C9F8B4CA130B": {
+        "id": "6DCAA6CA-4620-4D60-9DD7-A45FB5FFD4FD",
         "format": "timeOfDay"
       }
     },
     "dawTransportTriggerConfigByNodeId": {
-      "0F09966E-347A-4E2B-ADB9-86FCA503B865": {
-        "id": "3D153212-24CA-4F1A-BA33-94880FB8AC7C",
+      "E1826DDD-361A-4544-A7D4-DB85500A7FE3": {
+        "id": "401A16E5-1891-45EE-A294-EBABF2154816",
         "event": "playStarted",
         "cooldownSeconds": 0
       }
     },
     "dbThresholdConfigByNodeId": {
-      "B69AE051-21A0-4263-9395-F9EC41B1CC8F": {
-        "id": "CA1C2E6E-3BEF-4505-9716-975E7E493EFD",
+      "CF7AB6F0-3511-4488-98B0-87F5E813C311": {
+        "id": "A5F72AC7-FCE5-42E2-91BA-EB188A97C81F",
         "metric": "spl",
         "comparison": "above",
         "threshold": 70,
@@ -1139,14 +1139,14 @@
       }
     },
     "delayActionConfigByNodeId": {
-      "40EAE1EC-53BB-4543-8035-51F3C6905CC5": {
-        "id": "C68016A5-DC1F-4A05-ACE8-FF66E7397EFE",
+      "5253B068-D66D-4F88-849A-6B856EAC48D8": {
+        "id": "E3787FF5-726E-4431-AE88-9BFF5E3B1C95",
         "delayMs": 500
       }
     },
     "httpRequestActionConfigByNodeId": {
-      "69EFF104-34E8-4787-B084-A9BBAE6F1FFB": {
-        "id": "ED7D29C2-1465-4D10-9C39-85B40C245B0C",
+      "357ECC68-C73D-4EA7-AD0E-D58D66588588": {
+        "id": "C5E6F5E1-DFD1-48BF-A6B1-29F458E212FB",
         "urlString": "",
         "method": "POST",
         "headersJSON": "",
@@ -1155,8 +1155,8 @@
       }
     },
     "conditionNodeConfigByNodeId": {
-      "F20CEAED-30B6-49FE-83F0-D0910DD5A978": {
-        "id": "7FEE7803-5642-4465-926A-1A1A6F2D7BA3",
+      "ED9AB4B5-D4F4-472C-9384-D0E018077146": {
+        "id": "D492813E-94CC-455C-99B0-0FCA217D0848",
         "sourceKind": "payloadBoolean",
         "operator": "isTrue",
         "comparisonText": "",
@@ -1165,8 +1165,8 @@
       }
     },
     "appControlActionConfigByNodeId": {
-      "152EFA33-AE76-4D68-A970-0E13D349D303": {
-        "id": "1382FE54-8F82-4E4F-8FEF-4DB23609EDD1",
+      "B8C987D4-AE25-494E-B984-9CC137AFB4F0": {
+        "id": "7BF35668-449E-4A22-A7EF-F9D8CB87D4DF",
         "actionKind": "resyncDeviceNames",
         "refreshDeviceOptions": {
           "targetScope": "selectedDevices",
@@ -1176,8 +1176,8 @@
       }
     },
     "keystrokeTriggerConfigByNodeId": {
-      "51722D80-FBCA-4F82-8D9B-E4C06A87CC86": {
-        "id": "6FC1765D-5CB8-4B36-BA4A-BFE2CF6A939B",
+      "89E84720-D40B-4AEB-8A35-0702516B8343": {
+        "id": "ACD2CE21-A0D8-4B43-A956-7A6B67D0295A",
         "keyEquivalent": "",
         "requiresCommand": true,
         "requiresShift": false,
@@ -1188,8 +1188,8 @@
       }
     },
     "klangActionConfigByNodeId": {
-      "DA5A4FC2-5E4E-4971-818E-B40BCD4D8D33": {
-        "id": "306EBC25-D18C-4B03-9A70-71D07A31A35E",
+      "F099E8D3-AF07-4C65-AD8B-B16572B3CAF2": {
+        "id": "5E859BDB-4A17-4E50-9CA4-8D5810B80886",
         "kind": "nudgeLevel",
         "mix": 3,
         "input": 5,
@@ -1199,28 +1199,28 @@
         "snapshotNumber": 4,
         "mixName": "Drums",
         "channelName": "Vox",
-        "deviceId": "88AD62CB-CAF9-4D0C-B6AD-748C8F2E79B8"
+        "deviceId": "96D42AAF-9036-47F9-9546-3F52854235E8"
       }
     },
     "latchNodeConfigByNodeId": {
-      "DA0F4A86-96A3-4B78-821F-2ED3AC28F1C8": {
-        "id": "58E8E06E-AECD-433E-8DD3-4C4C3BE49818",
+      "01269882-CE03-4B08-9298-97D6FCD18737": {
+        "id": "2BC0978F-1705-4BD8-87DD-016C07F9EA0E",
         "isEnabled": true,
         "resetOnLaunch": false,
-        "enableTriggerNodeId": "CC116E0E-B21D-425C-8690-14F81C332C5B"
+        "enableTriggerNodeId": "ED67ED02-9840-4DBE-9934-F3B697BCDCE6"
       }
     },
     "midiReceiveConfigByNodeId": {
-      "1646F8AB-0150-40B5-B2DF-8C98C6303517": {
-        "id": "91EBB5C0-40C7-4862-9A6E-69A53A1F29D3",
+      "24CAE070-CE98-407C-A1C9-44FCDF1716BE": {
+        "id": "CB42442F-ABBA-4C7E-B4A7-D5DA87FFE2F2",
         "messageType": "programChange",
         "emitEventKind": "midi.programChange",
         "channelFilter": 2
       }
     },
     "midiSendActionConfigByNodeId": {
-      "EC0B88C4-4D66-4374-BB9B-C66EB6D2B9AC": {
-        "id": "71A2253B-2FEE-4220-9AEB-267B8D8ABA53",
+      "722FE377-7EEA-456F-AF83-14F6E7C78D80": {
+        "id": "3E2B9D9C-9442-4F74-881D-ED615B2E6F07",
         "messageKind": "noteOn",
         "channel": 1,
         "note": 60,
@@ -1232,14 +1232,14 @@
       }
     },
     "musicTriggerConfigByNodeId": {
-      "F3E99F54-DF6C-41D0-A62A-586871C339EE": {
+      "CDFB8A54-65F0-4A41-AB2E-AB1AF3A797A6": {
         "app": "spotify",
         "event": "trackChanged",
         "cooldownSeconds": 1
       }
     },
     "musicActionConfigByNodeId": {
-      "7E0B0D21-1FF9-4359-B7D7-3EED21F90E3B": {
+      "7C031C14-13CB-4751-811F-071E7370E012": {
         "app": "spotify",
         "kind": "toggle",
         "item": "",
@@ -1249,16 +1249,16 @@
       }
     },
     "notifyActionConfigByNodeId": {
-      "C96D4725-5CCC-48FF-B536-85E4DE0B216D": {
-        "id": "22BDF6A9-9C61-4430-BF07-9E871BEC2C96",
+      "109F03B8-4912-44EE-8A52-134BF145BC62": {
+        "id": "8AC1842C-FB18-4551-AEA5-8D62533B0F9F",
         "title": "Automation",
         "message": "",
         "durationSeconds": 3
       }
     },
     "oscReceiveConfigByNodeId": {
-      "A6057643-4281-4383-93BE-0350D729FA59": {
-        "id": "7CB186AA-9B6A-4789-8EE4-20DA9CD0369B",
+      "D1CDC22B-0783-49AF-B741-FFC2411A8685": {
+        "id": "D7E54DAF-E7A8-40B7-909D-B3099CA43250",
         "listenPort": 9000,
         "useCustomPort": false,
         "customListenPort": 9000,
@@ -1267,66 +1267,66 @@
       }
     },
     "oscSendActionConfigByNodeId": {
-      "7EE5B183-9445-48AE-8B90-A5A6CA2A1A86": {
-        "id": "661E38FD-3A9D-4C22-A125-CD4D52421C0B",
+      "2D2CD6FE-CA2B-4A4F-AB77-F99C0DB52CD9": {
+        "id": "19912F9F-4866-404F-8C66-9A87FFCDC42F",
         "targetIP": "127.0.0.1",
         "targetPort": 9000,
         "address": "/",
         "arguments": [
           {
-            "id": "AC0A95D6-0FC0-41AE-9CD6-DA3DBE689BD7",
+            "id": "1D70EEFF-D925-49C9-BC94-617389A432E8",
             "value": {
               "type": "int32",
               "int32": 7
             }
           },
           {
-            "id": "77979EA1-1812-4E26-861E-195AD59B8DE0",
+            "id": "464082DE-23D8-4DEE-9642-CFA3F9B8422D",
             "value": {
               "type": "float32",
               "float32": 0.5
             }
           },
           {
-            "id": "D237392D-E7AE-4167-933F-146954213B42",
+            "id": "AB47AF37-8D7B-4E8D-9EFB-2D6B0DEEDBD1",
             "value": {
               "type": "string",
               "string": "go"
             }
           },
           {
-            "id": "D5F1261A-D684-4FC1-9E1B-A87E63871452",
+            "id": "76512B94-1287-4FE9-A92D-F8CDE6E4DFE3",
             "value": {
               "type": "blobBase64",
               "blobBase64": "AAE="
             }
           },
           {
-            "id": "6037C912-8830-4296-9D28-96A751FE51BE",
+            "id": "FDCE3941-B2E1-41C3-95BD-1C302C916068",
             "value": {
               "type": "true"
             }
           },
           {
-            "id": "BF3F9901-385B-4157-AAF1-927B35689585",
+            "id": "455FE4D5-5EE2-4DF2-B5B1-C820E894E923",
             "value": {
               "type": "false"
             }
           },
           {
-            "id": "AD282AB3-5866-404C-9714-B8CFC25F4759",
+            "id": "55180958-FD61-4BE6-BECA-854334A53F40",
             "value": {
               "type": "null"
             }
           },
           {
-            "id": "552C5577-3A13-462F-BA49-A9DFDDE7C637",
+            "id": "A0000364-3031-4E9B-8506-490311355CD1",
             "value": {
               "type": "impulse"
             }
           },
           {
-            "id": "B5142CB8-3581-4F62-B1BF-8FBC25430428",
+            "id": "2E4F4D37-F372-40E2-8CE0-9415409EBEE2",
             "value": {
               "type": "timetag",
               "timetag": 1
@@ -1336,68 +1336,68 @@
       }
     },
     "pcoItemChangedConfigByNodeId": {
-      "1144F753-DAFA-44DB-8109-DDC5F6A1678E": {
-        "id": "71612E28-29EA-40A7-8180-E1BCE4C5298C",
+      "50D7D4F3-0F0D-4260-9979-DAB2F705CB23": {
+        "id": "3A293BC9-6BEE-458F-AA8B-F7717027DA5C",
         "cooldownSeconds": 2,
         "titleFilter": "",
         "event": "liveItemChanged"
       }
     },
     "proPresenterTriggerConfigByNodeId": {
-      "D5B29D91-D821-4EE5-8699-03940A953F06": {
-        "id": "2AAFDCBA-3B51-43A4-8026-632A81AE0D54",
+      "2B65B4E5-6572-44EC-A622-A959C6B9C411": {
+        "id": "22ABF9A8-7DE7-4442-95DC-1A46F3492487",
         "event": "slideChanged",
         "filter": "",
         "cooldownSeconds": 0.5
       }
     },
     "proPresenterTriggerActionConfigByNodeId": {
-      "2134D555-C12A-40F1-817F-CDE0864B8167": {
-        "id": "2EE2D37C-B0D8-46C1-BF38-D38CC55FF623",
+      "8C447C13-3003-49F0-85AE-BB6A1E1C6415": {
+        "id": "AEEC354A-2B89-4330-9D66-53CBAEE85D4F",
         "triggerPath": "/v1/trigger/next"
       }
     },
     "repeaterActionConfigByNodeId": {
-      "8321DC92-D1D3-4E0B-A060-79E9D083C7B2": {
-        "id": "89740D83-9DDB-4C85-9D8F-284317B2A9D4",
+      "538001CB-82FF-4A36-8297-61CDC15690D4": {
+        "id": "B5AC407F-B749-4DBC-82D2-D154D5D6EE7E",
         "outputCount": 2,
         "repeatCount": 1,
         "delayMs": 250
       }
     },
     "resolumeTriggerActionConfigByNodeId": {
-      "97E23EBB-ECF7-4311-AA7B-3CBC6AB65439": {
-        "id": "1FBB2816-66A7-40B6-80C8-9A11722A5E9E",
+      "0FA4B4BE-B1EB-4A48-B58C-3F1B9920FF31": {
+        "id": "6C551337-798B-47A7-8A26-3469B32BA319",
         "target": "clip",
         "targetName": "",
         "layerName": ""
       }
     },
     "rosterSourceConfigByNodeId": {
-      "DDCF3B05-3413-4620-9CA8-A5D817B07FCE": {
-        "id": "505DFF79-CC71-4C61-8102-EBBE9E3BDF4D",
+      "B87B6310-FF91-42C7-8235-D04AB915B9B9": {
+        "id": "0529D02F-B356-4D35-AE53-328702B6CD2C",
         "mode": "singleValue"
       }
     },
     "sendAllConsolesActionConfigByNodeId": {
-      "AC7B90A6-2064-472E-AB20-F89CED98A990": {
-        "id": "1A981189-31D7-4598-B697-561548EC2840",
+      "FEDBD911-965A-46B5-AE61-7A0A79C5C1F9": {
+        "id": "EF9E2D2E-E435-49E7-A496-C69647356BD9",
         "includeAssignments": true,
         "includeSnapshots": false,
         "staggerMs": 250
       }
     },
     "sennheiserTriggerConfigByNodeId": {
-      "E53D201B-CE3F-4A87-8AF8-B3E85D7EA37D": {
-        "id": "B370A01A-0EF8-489B-80A0-FC4825188468",
+      "710AD31E-6CC6-42F4-84B2-56F1A6C04C27": {
+        "id": "C0C72837-84E5-4D20-BF8A-89FC1190FFED",
         "triggerKind": "batteryBelow",
         "threshold": 25,
         "cooldownSeconds": 60
       }
     },
     "sennheiserSendActionConfigByNodeId": {
-      "FDB21911-8D2A-4156-BF5B-CBC95AB230A6": {
-        "id": "3181FC5A-17F4-4066-B98C-E66A6C558A6C",
+      "BEEB260C-DA1C-473E-A5FC-24998CB75C26": {
+        "id": "BE8B8BE3-2565-47A8-9710-55D61FAEECC0",
         "commandKind": "setGain",
         "channelIndex": 1,
         "additionalChannelIndices": [],
@@ -1413,38 +1413,38 @@
         "method": "POST",
         "path": "/",
         "jsonBody": "",
-        "deviceId": "6849317F-BEAA-4F95-A4B4-C5ADCEED2B5E"
+        "deviceId": "6D1763D2-0E1A-40B5-A43F-4AA79D487125"
       }
     },
     "sequenceNodeConfigByNodeId": {
-      "B167FEF0-BE27-4E36-B316-C491B8AB7580": {
-        "id": "5764966B-C486-4B64-B4FE-EFA580070A76",
+      "22D5A5AD-A803-424D-BD31-CB4E8B9194CC": {
+        "id": "350239CC-882A-4C38-B3FF-EEC1852D25EF",
         "stepCount": 3,
         "currentStep": 0,
         "resetOnLaunch": false
       }
     },
     "setVariableActionConfigByNodeId": {
-      "BCEC04D4-7BBA-4A04-A668-1010040AC932": {
-        "id": "BA6DC235-5744-4C1E-A3AC-C6BE0F91DFED",
+      "92285C2F-4B61-4E7B-9624-CE5256D1EE61": {
+        "id": "0F7FE576-886C-49AE-9EDE-10F84E29FA16",
         "valueType": "text",
         "textValue": "",
         "numberValue": 0,
         "booleanValue": false,
-        "targetVariableNodeId": "326FCFE8-73E9-4C27-BE6B-85BAA346AFB4"
+        "targetVariableNodeId": "5A95F9AC-A82D-430E-B6C8-25599C9446F3"
       }
     },
     "shureTriggerConfigByNodeId": {
-      "7D6FA7AF-EB77-4350-B478-9C4C7231E2F8": {
-        "id": "EB25C770-D706-4A31-AA16-4984D566D59E",
+      "D66C8E1A-3F8B-42F9-8A30-43B25461039A": {
+        "id": "4CEC0C77-BCFC-47F2-B852-A9270008645F",
         "triggerKind": "batteryBelow",
         "threshold": 25,
         "cooldownSeconds": 60
       }
     },
     "shureSendActionConfigByNodeId": {
-      "482CE598-0C39-4C33-BAFD-D740F4E4B943": {
-        "id": "3860FD57-BDA4-472C-99C3-517371BAA663",
+      "3DEC0F07-3CDE-4483-813F-FAFF13EC506A": {
+        "id": "61AC7740-0101-42DB-BC43-4ACD2ECBDAAF",
         "commandKind": "setChannelName",
         "channelIndex": 1,
         "additionalChannelIndices": [
@@ -1459,12 +1459,12 @@
         "nameFormat": "first",
         "nameCasing": "upper",
         "rawCommand": "",
-        "deviceId": "8FE855A1-C34C-42D9-AFCF-776511220D72"
+        "deviceId": "B3960FB5-E7EB-4E21-90A5-A998C9712582"
       }
     },
     "smartLightActionConfigByNodeId": {
-      "D3B357FB-840A-4321-9043-B88802AA33DA": {
-        "id": "A1EFC8ED-0E37-4366-BB60-A9C8D2894A1B",
+      "4EF39DCD-EC7E-48FE-BA2D-3CB8E8D4FDF2": {
+        "id": "EDA37298-4312-404B-B91F-B35B602762FE",
         "providerType": "philipsHue",
         "deviceID": "l1",
         "deviceIDs": [
@@ -1487,19 +1487,19 @@
         "powerInputOverridesConfig": true,
         "sceneName": "",
         "showOutputPorts": true,
-        "profileID": "FF414036-ED27-4BA3-B9A9-B6EFB95ADB44"
+        "profileID": "D8364C1B-45BE-468B-B8E8-C11BC5085BF7"
       }
     },
     "staticLabelSourceConfigByNodeId": {
-      "6CFA4635-16AE-49C4-96BE-F00A57B789B6": {
-        "id": "1AB064D6-A31C-4C45-B54F-E547BA474126",
+      "FC965DF5-CEFC-4340-9747-2E259A05F580": {
+        "id": "6D0AE046-FDE6-4FE3-BC5C-47A86CBE0101",
         "mode": "singleValue",
         "label": ""
       }
     },
     "timeTriggerConfigByNodeId": {
-      "5089ED01-B5EC-4281-8F1B-6548DEBD8171": {
-        "id": "8EB1BF66-79C3-4087-999A-EE7197AB75D7",
+      "6654E2BE-C9C2-4A9E-ACBD-47832E423702": {
+        "id": "1557B74B-28AB-4C22-8775-558817D89AF0",
         "mode": "interval",
         "intervalSeconds": 60,
         "timeOfDay": "09:00",
@@ -1507,8 +1507,8 @@
       }
     },
     "timecodeTriggerConfigByNodeId": {
-      "21D5F24D-7840-4A39-883A-49A9DFF3EC05": {
-        "id": "8EF42177-44B3-4943-AC89-B5ABBBEBED94",
+      "97A94140-E7C2-48A8-9FAA-3AFCAC0AEC2E": {
+        "id": "4E892AD3-F807-4F23-B48E-D9D30F4B7261",
         "event": "atTimecode",
         "timecode": "01:00:00:00",
         "sourceID": -1,
@@ -1516,15 +1516,15 @@
       }
     },
     "toggleNodeConfigByNodeId": {
-      "5C00645E-5C7D-4693-AAA6-79342ADAD923": {
-        "id": "3CFE523F-0F16-4F3B-8D47-8696564AFAC1",
+      "A8134B30-2FF0-4306-A531-E84E7C1D978F": {
+        "id": "E6556A24-D443-4BEB-B15C-E8F3586C7BA2",
         "currentState": false,
         "resetOnLaunch": false
       }
     },
     "valueTriggerConfigByNodeId": {
-      "2F53C267-767F-4DAC-8BAB-C73B743FC9B1": {
-        "id": "441225DB-EF1D-479B-9D87-D248A521B324",
+      "DC302371-D065-42E7-9FCC-44A2806AFE7C": {
+        "id": "20EF1575-92C0-46EF-8428-B64C4817D93B",
         "token": "#{rack_a_pastor_battery}",
         "rule": "below",
         "comparison": "20",
@@ -1533,8 +1533,8 @@
       }
     },
     "variableNodeConfigByNodeId": {
-      "326FCFE8-73E9-4C27-BE6B-85BAA346AFB4": {
-        "id": "F62A6C03-ABC7-40E3-B1D1-392EF621CF36",
+      "5A95F9AC-A82D-430E-B6C8-25599C9446F3": {
+        "id": "886BAAFC-DD4F-49DD-BC46-BA551FE02538",
         "name": "",
         "valueType": "text",
         "manualTextValue": "",
@@ -1545,39 +1545,39 @@
       }
     },
     "vistaNodeConfigByNodeId": {
-      "40CBE5D4-DAE9-4C2D-9859-FC38975760BB": {
-        "id": "6274CCC9-8758-493C-974A-1FB1C5F2A7E2",
+      "B015E07A-0191-4B59-9A42-A8B3D2DEA7A5": {
+        "id": "2889CFC8-D66D-497E-8074-57F96D6C60E2",
         "cuelistID": "900",
         "cuelistLabel": "Sunday",
         "lastAutoGeneratedCuelistLabel": "",
         "commandKind": "gmFader",
         "gmFaderValue": 0.5,
         "externalDeviceConfig": {
-          "id": "6DBC904D-E674-47F3-9C8D-01BF3AA5119F",
+          "id": "B7923B57-1A44-4A43-B3E8-71D89871BBCA",
           "displayName": "Vista 3",
           "host": "127.0.0.1",
           "oscPort": 8000,
           "consoleTarget": "EX1",
           "isEnabled": false
         },
-        "selectedDeviceID": "A56AE674-D414-4AC8-820F-C84EE10E42F2"
+        "selectedDeviceID": "79278ED2-452B-451C-AC3D-9925A72852C6"
       }
     },
     "wirelessLabelSourceConfigByNodeId": {
-      "E6121820-0C27-4B84-BA15-10DE518C116D": {
-        "id": "733B21FA-FFDC-483A-9ABE-EAB567E79038",
+      "3772D420-990D-42C8-AB53-7390EF8096AF": {
+        "id": "54D1AA4D-00C3-4007-AC5D-20A1433AE5A3",
         "mode": "allChannels",
         "deviceKind": "shure",
         "channelIndex": 1
       }
     },
     "consoleDeviceIdByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": "3588E719-2470-4ECC-ACD9-85DE7FC866F3"
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": "8F620099-9579-45CC-83D4-97EBC20A3604"
     },
     "standardConsoleActionsByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": [
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": [
         {
-          "id": "643AFDE4-7719-4A2C-86A5-0A3CA754C24E",
+          "id": "3C8D38D0-1954-414C-BCE5-B57ED033B55C",
           "isEnabled": true,
           "kind": "sceneRecall",
           "channelIndex": 1,
@@ -1587,7 +1587,7 @@
           "panValue": 0
         },
         {
-          "id": "403DA4C4-0287-4CA3-94C8-E3BB02CD5783",
+          "id": "5BC1DE25-FF46-42A0-B9DE-1499DC4DC53C",
           "isEnabled": true,
           "kind": "level",
           "channelIndex": 5,
@@ -1597,7 +1597,7 @@
           "panValue": 0
         },
         {
-          "id": "AC8323BC-0314-4CD6-9FC0-1C16EE5E6208",
+          "id": "1916EBFF-162A-4581-A70C-266E42A2FD8C",
           "isEnabled": false,
           "kind": "mute",
           "channelIndex": 1,
@@ -1607,7 +1607,7 @@
           "panValue": 0
         },
         {
-          "id": "DE7D3751-70FE-4136-9D03-BFA9C98F18F0",
+          "id": "68837668-5A15-4002-AE85-1B03FA4EE4E9",
           "isEnabled": true,
           "kind": "pan",
           "channelIndex": 1,
@@ -1619,9 +1619,9 @@
       ]
     },
     "quConsoleActionsByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": [
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": [
         {
-          "id": "D8C4BEC3-88BC-4477-B895-6E73DC9AED7E",
+          "id": "54A74416-BF78-40B4-A2B6-C5E41431FF3C",
           "kind": "sceneRecall",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1641,7 +1641,7 @@
           "program": 2
         },
         {
-          "id": "5F6F2566-F235-4361-8F54-74E86A06F151",
+          "id": "A3B039A1-A9BB-45F7-A8D0-E76F2F835CE3",
           "kind": "sceneRecall",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1659,7 +1659,7 @@
           "manualLSB": 0
         },
         {
-          "id": "83479DBF-64CA-481D-8411-8852EF77C5A1",
+          "id": "33526ED0-D25C-4E8C-9F92-2E6D45269FAA",
           "kind": "softKey",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1677,7 +1677,7 @@
           "manualLSB": 0
         },
         {
-          "id": "A4FF67D4-3DCC-46B2-A936-8625F97279A3",
+          "id": "7B6CC480-7F6C-40D7-B6E9-AA15B0C1504F",
           "kind": "channelLevel",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1695,7 +1695,7 @@
           "manualLSB": 0
         },
         {
-          "id": "6895712C-F3D7-49E1-9A48-67973DF425E3",
+          "id": "A17A1E77-A6BD-4D4F-90E4-DFB5AABA270C",
           "kind": "channelPan",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1713,7 +1713,7 @@
           "manualLSB": 0
         },
         {
-          "id": "04B5DAC0-D8CD-4D73-A17C-0B3C9C5CFCFA",
+          "id": "B9C479DE-C792-48BA-BCFF-7CD1F4C0AD36",
           "kind": "channelMute",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1731,7 +1731,7 @@
           "manualLSB": 0
         },
         {
-          "id": "E72AE78A-BFA3-4823-B173-B075710CD099",
+          "id": "60B65169-B1AF-4955-AE9C-75A46713E8DB",
           "kind": "channelLevel",
           "isEnabled": true,
           "midiChannel": 1,
@@ -1751,9 +1751,9 @@
       ]
     },
     "digicoConsoleActionsByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": [
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": [
         {
-          "id": "959A9DB2-3F82-4580-9BC0-10A9798FE00B",
+          "id": "59C2B358-9230-4BDB-9CCF-E28CBEE976F5",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "inputChannel",
@@ -1762,7 +1762,7 @@
           "faderDb": -3.5
         },
         {
-          "id": "7B1F8464-B12F-4617-A148-1FA9736A834B",
+          "id": "43962FAE-413C-4F21-9020-AAF1F3C3177E",
           "isEnabled": true,
           "kind": "solo",
           "channelType": "inputChannel",
@@ -1771,7 +1771,7 @@
           "faderDb": -3.5
         },
         {
-          "id": "3BFAA79B-9FC1-4E33-8C86-8DF8BC6F82DF",
+          "id": "2CF2FB52-57D1-4AD0-A53B-E613821AF615",
           "isEnabled": true,
           "kind": "fader",
           "channelType": "inputChannel",
@@ -1780,7 +1780,7 @@
           "faderDb": -3.5
         },
         {
-          "id": "7137E101-20FB-4F1A-B9F8-F970BBA81E1D",
+          "id": "C3C2FA15-EA65-4EA3-985D-378EA8F50204",
           "isEnabled": true,
           "kind": "macro",
           "channelType": "inputChannel",
@@ -1789,7 +1789,7 @@
           "faderDb": -3.5
         },
         {
-          "id": "090BC517-948C-4C03-B49C-FB1991ED017C",
+          "id": "2CD65E2C-5CBA-494A-B483-704A0830B8CC",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "inputChannel",
@@ -1798,7 +1798,7 @@
           "faderDb": 0
         },
         {
-          "id": "931CC7AD-846B-44D3-A945-2305D090668A",
+          "id": "EF6BE8AE-1D3B-4C98-9713-B0C102D4822D",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "controlGroup",
@@ -1807,7 +1807,7 @@
           "faderDb": 0
         },
         {
-          "id": "037AB920-6A3A-4EB6-B5F3-938BDB34503B",
+          "id": "FC24890C-7821-49C2-BBAB-A95EEF2050AF",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "groupOutput",
@@ -1816,7 +1816,7 @@
           "faderDb": 0
         },
         {
-          "id": "8024D654-4585-4C9B-8F6B-B357D05DD3C3",
+          "id": "515F2341-FB89-44B2-9F38-B663822A24F2",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "auxOutput",
@@ -1825,7 +1825,7 @@
           "faderDb": 0
         },
         {
-          "id": "394F01E5-804B-453C-B523-5BD1432AD03B",
+          "id": "34E78B8B-5804-4F46-8785-3CDFFA9657BB",
           "isEnabled": true,
           "kind": "mute",
           "channelType": "matrixOutput",
@@ -1836,23 +1836,23 @@
       ]
     },
     "digicoSnapshotMIDIActionsByNodeId": {
-      "BB28D17B-B2D6-4E25-B5EA-B5C797F81A30": [
+      "C6A63146-DC46-4E5E-A4B9-5601A5B09B44": [
         {
-          "id": "75438EB2-491E-444D-8FCA-687916761EA6",
+          "id": "7AEB753A-83C3-4504-A233-D9A9E78E8205",
           "isEnabled": true,
           "operation": "next",
           "snapshotNumber": 7,
           "destinationUniqueID": 12345
         },
         {
-          "id": "A775BDEA-543D-4A07-A02B-85AC9E9F836E",
+          "id": "323315AB-5A9A-48C5-9522-75F45120B3FE",
           "isEnabled": true,
           "operation": "previous",
           "snapshotNumber": 7,
           "destinationUniqueID": 12345
         },
         {
-          "id": "052CC20B-D61A-4247-BB7D-873BC4691F23",
+          "id": "903BFC56-51E2-45BD-A8F7-BF907BCA1925",
           "isEnabled": true,
           "operation": "fire",
           "snapshotNumber": 7,
@@ -1861,18 +1861,18 @@
       ]
     },
     "peopleSourceByNodeId": {
-      "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9": "custom"
+      "3A525077-157D-458A-8418-98DC7A70E2E6": "custom"
     },
     "peopleTeamFiltersByNodeId": {
-      "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9": [
+      "3A525077-157D-458A-8418-98DC7A70E2E6": [
         "Band",
         "Production"
       ]
     },
     "customPeopleByNodeId": {
-      "165E2AEA-E6DD-4769-8FFA-CB6EC36A6FF9": [
+      "3A525077-157D-458A-8418-98DC7A70E2E6": [
         {
-          "id": "4F5ACD2B-DBF5-4257-B10A-9D2812CD9C8F",
+          "id": "667BECE1-1236-41F5-AE59-790C9A7B4521",
           "position": "Host",
           "name": "Sam Lee",
           "teamName": "Production"

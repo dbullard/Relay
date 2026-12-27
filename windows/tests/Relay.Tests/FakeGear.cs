@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Relay.Core;
 using Relay.Core.Automation;
 using Relay.Core.Gear;
 
@@ -34,6 +35,23 @@ public sealed class FakeGear : HttpMessageHandler
     /// <summary>Everything sent over those, as text.</summary>
     public ConcurrentQueue<string> Heard { get; } = [];
 
+    /// <summary>Every message sent over UDP: from which port here, to where.</summary>
+    public ConcurrentQueue<(int Port, string To, byte[] Data)> Packets { get; } = [];
+    private readonly ConcurrentDictionary<int, Action<byte[], IPEndPoint>> open = [];
+
+    /// <summary>Has a message come in without being asked for. False while nothing listens on that port.</summary>
+    public bool Deliver(int port, string from, byte[] data)
+    {
+        if (!open.TryGetValue(port, out var take)) return false;
+        take(data, IPEndPoint.Parse(from));
+        return true;
+    }
+
+    /// <summary>What a scan finds: the networks this computer is on, what's on offer over Bonjour, and ports other apps have taken.</summary>
+    public List<Subnet> Networks { get; } = [];
+    public List<FoundService> Services { get; } = [];
+    public HashSet<int> TakenPorts { get; } = [];
+
     public GearNetwork Network { get; }
 
     public FakeGear() => Network = new(this)
@@ -53,8 +71,9 @@ public sealed class FakeGear : HttpMessageHandler
             return (status, answer, Bridges.GetValueOrDefault(host));
         },
         OpenSocket = (url, _) => Sockets.TryGetValue(url.Authority, out var socket) ? Task.FromResult<IGearSocket>(socket) : throw new GearException("Nothing is listening at that address."),
-        OpenUdp = (endpoint, port, _) => Udp.TryGetValue($"{endpoint}", out var answer) ? Task.FromResult<IGearDatagrams>(new FakeDatagrams(answer, port == 0 ? 50000 : port, Heard))
-            : Task.FromResult<IGearDatagrams>(new FakeDatagrams(_ => [], port == 0 ? 50000 : port, Heard)),
+        OpenUdp = (endpoint, port, _) => Udp.TryGetValue($"{endpoint}", out var answer) ? Task.FromResult<IGearDatagrams>(new FakeDatagrams(this, endpoint, answer, port == 0 ? 50000 : port))
+            : Task.FromResult<IGearDatagrams>(new FakeDatagrams(this, endpoint, _ => [], port == 0 ? 50000 : port)),
+        OwnAddress = _ => IPAddress.Parse("10.0.0.2"),
         GetPinned = (endpoint, path, _, trusted, _) => Task.FromResult<(JsonNode?, string?)>(!Pinned.TryGetValue($"{endpoint}{path}", out string? answer)
             ? throw new GearException("Nothing is listening at that address.") : trusted is null ? (null, "AA:BB") : (JsonNode.Parse(answer), null)),
         OpenTls = (endpoint, trusted, _) => !Tcp.TryGetValue($"{endpoint}", out var talk) ? throw new GearException("Nothing is listening at that address.")
@@ -62,10 +81,51 @@ public sealed class FakeGear : HttpMessageHandler
         OpenTcp = (endpoint, _) => Tcp.TryGetValue($"{endpoint}", out var talk) ? Task.FromResult<Stream>(new TalkingStream(talk, Heard)) : Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
             ? Task.FromResult<Stream>(new LineStream(path => Lines.GetValueOrDefault($"{endpoint}/{path}")))
             : throw new SocketException((int)SocketError.ConnectionRefused),
+        Networks = () => [.. Networks],
+        Browse = types => new FakeBrowser([.. Services.Where(s => types.Contains(s.Type))]),
+        OpenPort = choice => TakenPorts.Contains(choice.Port) ? throw new GearException("taken") : new FakePort(this, choice.Port == 0 ? 50001 : choice.Port),
     };
 
     /// <summary>The bodies sent, in the order of the requests that had one.</summary>
     public ConcurrentQueue<(string Url, string Body)> Told { get; } = [];
+
+    private sealed record FakeBrowser(IReadOnlyList<FoundService> Found) : IServiceBrowser
+    {
+        public event Action? Changed { add { } remove { } }
+        public void Dispose() { }
+    }
+
+    /// <summary>A message to everyone, or to a group, reaches all the pretend gear that listens on that port.</summary>
+    private sealed class FakePort(FakeGear gear, int port) : IOpenPort
+    {
+        private readonly Channel<(byte[], IPEndPoint)> incoming = gear.Listen(port, (data, from) => (data, from));
+        public int LocalPort => port;
+
+        public Task Send(ReadOnlyMemory<byte> data, IPEndPoint to, CancellationToken stop)
+        {
+            gear.Packets.Enqueue((port, $"{to}", data.ToArray()));
+            gear.Heard.Enqueue(Encoding.Latin1.GetString(data.Span));
+            bool everyone = to.Address.GetAddressBytes() is [_, _, _, 255] or [>= 224, ..];
+            foreach (var (address, answer) in gear.Udp)
+            {
+                var listener = IPEndPoint.Parse(address);
+                if (listener.Port != to.Port || (!everyone && !listener.Address.Equals(to.Address))) continue;
+                foreach (byte[] reply in answer(data.ToArray())) incoming.Writer.TryWrite((reply, listener));
+            }
+            return Task.CompletedTask;
+        }
+
+        public async Task<(byte[] Data, IPEndPoint From)> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
+        public void Dispose() => gear.open.TryRemove(port, out _);
+    }
+
+    /// <summary>What comes in on a port from now on, leaving out what <paramref name="read"/> has no answer for.</summary>
+    private Channel<T> Listen<T>(int port, Func<byte[], IPEndPoint, T?> read)
+    {
+        var incoming = Channel.CreateUnbounded<T>();
+        open[port] = (data, from) => { if (read(data, from) is { } message) incoming.Writer.TryWrite(message); };
+        return incoming;
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
@@ -101,20 +161,21 @@ public sealed class FakeGear : HttpMessageHandler
         }
     }
 
-    private sealed class FakeDatagrams(Func<byte[], IEnumerable<byte[]>> answer, int port, ConcurrentQueue<string> heard) : IGearDatagrams
+    private sealed class FakeDatagrams(FakeGear gear, Endpoint endpoint, Func<byte[], IEnumerable<byte[]>> answer, int port) : IGearDatagrams
     {
-        private readonly Channel<byte[]> incoming = Channel.CreateUnbounded<byte[]>();
+        private readonly Channel<byte[]> incoming = gear.Listen(port, (data, from) => from.Address.ToString() == endpoint.Host ? data : null);
         public int LocalPort => port;
 
         public Task Send(ReadOnlyMemory<byte> data, CancellationToken stop)
         {
-            heard.Enqueue(Encoding.Latin1.GetString(data.Span));
+            gear.Heard.Enqueue(Encoding.Latin1.GetString(data.Span));
+            gear.Packets.Enqueue((port, $"{endpoint}", data.ToArray()));
             foreach (byte[] reply in answer(data.ToArray())) incoming.Writer.TryWrite(reply);
             return Task.CompletedTask;
         }
 
         public async Task<byte[]> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
-        public void Dispose() { }
+        public void Dispose() => gear.open.TryRemove(port, out _);
     }
 
     private sealed class TalkingStream(Func<byte[], IEnumerable<byte[]>> answer, ConcurrentQueue<string> heard) : MemoryStream
@@ -167,6 +228,7 @@ public sealed class FakeGear : HttpMessageHandler
         Udp[$"{host}:10023"] = data =>
         {
             string address = Encoding.ASCII.GetString(data).Split('\0')[0];
+            if (address == "/xinfo") return [Osc(address, host, "FOH", "X32RACK", "4.06")];
             if (address == "/meters")
             {
                 var blob = new byte[4 + 4 * 96];

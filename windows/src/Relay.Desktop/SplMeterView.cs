@@ -111,14 +111,14 @@ public sealed class SplMeterView : GearView
         var menu = Menu();
         if (settings.ShowsTitle || Input is not null)
         {
-            var header = Ui.Split(settings.ShowsTitle ? text.Line("SPL Meter", text.Size * 0.7, 600) : new Panel(), menu);
+            var header = OnBlack.Split(settings.ShowsTitle ? text.Line("SPL Meter", text.Size * 0.7, 600) : new Panel(), menu);
             header.Margin = new(0, 0, 0, 4);
             DockPanel.SetDock(header, Dock.Top);
             page.Children.Add(header);
         }
         if (Input is null)
         {
-            var hint = Ui.Wrapped(settings.InputId is null ? "Choose an input in this tile's settings." : "This input isn't set up on this computer. Choose another in this tile's settings.", text.Size * 0.5, text.Secondary);
+            var hint = OnBlack.Wrapped(settings.InputId is null ? "Choose an input in this tile's settings." : "This input isn't set up on this computer. Choose another in this tile's settings.", text.Size * 0.5, text.Secondary);
             page.Children.Add(new StackPanel { Spacing = 4, Children = { text.Line("No input chosen", text.Size * 0.6), hint } });
             return page;
         }
@@ -136,7 +136,7 @@ public sealed class SplMeterView : GearView
     /// <summary>A few words over the middle of a tile whose levels aren't moving.</summary>
     internal static Border Pill(string words)
     {
-        var line = Ui.Text(words, 11, 600, Brushes.White);
+        var line = OnBlack.Text(words, 11, 600, Brushes.White);
         line.TextTrimming = TextTrimming.CharacterEllipsis;
         return new() { Child = line, Background = new SolidColorBrush(Colors.Black, 0.65).ToImmutable(), CornerRadius = new(99), Padding = new(10, 5), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     }
@@ -156,7 +156,7 @@ public sealed class SplMeterView : GearView
             item.Click += (_, _) => set(item.IsChecked);
             return item;
         }
-        var more = Ui.Glyph(Icons.More, "SPL Meter Options", () => { }, text.Secondary, Math.Clamp(text.Size * 0.6, 12, 24));
+        var more = OnBlack.Glyph(Icons.More, "SPL Meter Options", () => { }, text.Secondary, Math.Clamp(text.Size * 0.6, 12, 24));
         more.Flyout = new MenuFlyout
         {
             Items =
@@ -190,17 +190,17 @@ public sealed class SplMeterView : GearView
         double level = lost ? double.NaN : live ? meter.Level : meter.LastLevel;
         var limit = settings.Limit(level);
         var color = limit is { } l && settings.HasLimits ? settings.LimitColor(l).ToBrush() : text.Primary;
-        var column = Ui.Column(6);
+        var column = OnBlack.Column(6);
         if (settings.ShowsValue)
         {
             var value = text.Digits(Number(level), text.Size * 1.8, 700, color);
             AutomationProperties.SetName(value, "SPL level");
             column.Children.Add(value);
         }
-        var label = Ui.Row(8, text.Line(settings.Label, text.Size * 0.65, 400, text.Secondary));
+        var label = OnBlack.Row(8, text.Line(settings.Label, text.Size * 0.65, 400, text.Secondary));
         if (limit is SplLimit.Warning or SplLimit.Alert)
         {
-            var badge = Ui.Row(4, Ui.Icon(limit == SplLimit.Alert ? Icons.CrossCircle : Icons.Warning, text.Size * 0.6, color));
+            var badge = OnBlack.Row(4, OnBlack.Icon(limit == SplLimit.Alert ? Icons.CrossCircle : Icons.Warning, text.Size * 0.6, color));
             string words = settings.LimitText(limit.Value);
             if (settings.ShowsLimitText && !narrow) badge.Children.Add(text.Line(words, text.Size * 0.6, 600, color));
             AutomationProperties.SetName(badge, words);
@@ -210,13 +210,13 @@ public sealed class SplMeterView : GearView
         if (lost)
         {
             column.Children.Add(text.Line("No signal from input", text.Size * 0.6, 600, Brushes.Orange));
-            if (failure is not null) column.Children.Add(Ui.Wrapped(failure, Math.Max(10, text.Size * 0.5), text.Secondary));
+            if (failure is not null) column.Children.Add(OnBlack.Wrapped(failure, Math.Max(10, text.Size * 0.5), text.Secondary));
         }
         if (settings.Averages)
             column.Children.Add(new Border
             {
-                Width = 90, Height = 6, CornerRadius = new(3), Background = Ui.White(0.15), HorizontalAlignment = HorizontalAlignment.Left, ClipToBounds = true,
-                Child = new Border { Width = 90 * meter.Progress, HorizontalAlignment = HorizontalAlignment.Left, Background = Ui.Accent, CornerRadius = new(3) },
+                Width = 90, Height = 6, CornerRadius = new(3), Background = OnBlack.White(0.15), HorizontalAlignment = HorizontalAlignment.Left, ClipToBounds = true,
+                Child = new Border { Width = 90 * meter.Progress, HorizontalAlignment = HorizontalAlignment.Left, Background = OnBlack.Accent, CornerRadius = new(3) },
             });
         string most = !settings.Averages ? $"Max: {Number(meter.Max)}" : narrow ? $"Max: {Number(meter.Max)}" : $"Max All {Number(meter.Max)} · This {settings.Window} {Number(meter.WindowMax)}";
         column.Children.Add(text.Digits(most, text.Size * 0.62, 400, text.Secondary));
@@ -238,15 +238,15 @@ public sealed class SplMeterView : GearView
             for (int i = 0; i < segments; i++)
             {
                 double at = low + (high - low) * (i + 0.5) / segments;
-                var color = settings.Limit(at) is { } limit ? settings.LimitColor(limit).ToBrush() : i >= 13 ? Ui.Red : i >= 10 ? Brushes.Gold : Brushes.LimeGreen;
-                to.DrawRectangle(lit > i + 0.5 ? color : Ui.White(0.1), null, new Rect(i * step, 0, Math.Max(1, step - 2), Bounds.Height), 2, 2);
+                var color = settings.Limit(at) is { } limit ? settings.LimitColor(limit).ToBrush() : i >= 13 ? OnBlack.Red : i >= 10 ? Brushes.Gold : Brushes.LimeGreen;
+                to.DrawRectangle(lit > i + 0.5 ? color : OnBlack.White(0.1), null, new Rect(i * step, 0, Math.Max(1, step - 2), Bounds.Height), 2, 2);
             }
         }
     }
 
     private sealed class LevelGraph : Control
     {
-        private static readonly IPen Grid = new Pen(Ui.White(0.14)).ToImmutable();
+        private static readonly IPen Grid = new Pen(OnBlack.White(0.14)).ToImmutable();
         private readonly IReadOnlyList<(double Age, double Level)> points;
         private readonly SplMeterSettings settings;
 
@@ -300,13 +300,13 @@ public sealed class SplMeterView : GearView
                     to.DrawGeometry(new SolidColorBrush(color, 0.15), null, under);
                     to.DrawLine(new Pen(new SolidColorBrush(color), 1.5, lineCap: PenLineCap.Round), a, b);
                 }
-                else to.DrawLine(new Pen(Ui.White(0.85), 1.5, lineCap: PenLineCap.Round), a, b);
+                else to.DrawLine(new Pen(OnBlack.White(0.85), 1.5, lineCap: PenLineCap.Round), a, b);
             }
             if (!units) return;
-            Drawn.Write(to, Drawn.Words($"{high:0}", 9, Ui.Secondary), Bounds.Width, 6, 1);
-            Drawn.Write(to, Drawn.Words($"{low:0}", 9, Ui.Secondary), Bounds.Width, height - 6, 1);
-            Drawn.Write(to, Drawn.Words("0s", 9, Ui.Secondary), 0, height + 8, 0);
-            Drawn.Write(to, Drawn.Words($"{seconds:0}s", 9, Ui.Secondary), width, height + 8, 1);
+            Drawn.Write(to, Drawn.Words($"{high:0}", 9, OnBlack.Secondary), Bounds.Width, 6, 1);
+            Drawn.Write(to, Drawn.Words($"{low:0}", 9, OnBlack.Secondary), Bounds.Width, height - 6, 1);
+            Drawn.Write(to, Drawn.Words("0s", 9, OnBlack.Secondary), 0, height + 8, 0);
+            Drawn.Write(to, Drawn.Words($"{seconds:0}s", 9, OnBlack.Secondary), width, height + 8, 1);
         }
     }
 }

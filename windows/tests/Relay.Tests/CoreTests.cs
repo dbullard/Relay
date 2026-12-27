@@ -61,7 +61,7 @@ public class DashboardFileTests
         Assert.Equal((1728, 1117), file.CanvasSize(tab));
         Assert.Equal((80, 120, 420, 300), (tile.X, tile.Y, tile.Width, tile.Height));
         Assert.Equal(["text", "rta"], tile.Modules.Select(m => m.Type));
-        Assert.Equal(("Hi there", true), RichText.Read(tile.Modules[0].Settings["content"]));
+        Assert.Equal("Hi there", RichText.Read(tile.Modules[0].Settings["content"]).Text);
         Assert.Equal(12, tile.ContentPadding);
     }
 
@@ -159,7 +159,21 @@ public static class MadeOnWindows
 
         session.AddTile();
         session.EditTile("x", t => t.Name = "Notes");
-        Module(ModuleModel.CreateText("Doors at 9:00"), m => m.Settings["header"] = "Notes");
+        Module(ModuleModel.CreateText("Doors at 9:00"), m =>
+        {
+            m.Settings["header"] = "Notes";
+            (m.Settings["alignment"], m.Settings["lineSpacing"]) = ("center", 6.5);
+            var words = RichText.Read(m.Settings["content"]);
+            words.Restyle(0, 5, format =>
+            {
+                MacFont.System(28, 700, true).Save(format);
+                MacFormat.SetColor(format, new(1, 0.5, 0.25));
+                MacFormat.SetParagraph(format, Justify.Center, 6.5);
+                (format["NSKern"], format["NSUnderline"]) = (2.0, 1);
+            });
+            words.Restyle(9, 4, format => new MacFont("Arial-BoldMT", 20).Save(format));
+            m.Settings["content"] = words.ToJson();
+        });
         Module(ModuleModel.CreateSeparator(), m => m.Settings["color"] = RelayColor.White.ToJson());
         Module(ModuleModel.CreateImage(), m => m.Settings["backgroundColor"] = RelayColor.Black.ToJson());
         session.EditTile("x", t =>
@@ -178,6 +192,7 @@ public static class MadeOnWindows
         {
             m.Settings["headerPosition"] = "bottom";
             m.Settings["nameStyle"] = "firstName";
+            PersonLink.Link(m.Settings, new("77", "Sam Lee", "Sam", "Lee", "https://people.test/sam.jpg"));
         });
         Module(ModuleModel.CreateTime("countdown"), m =>
         {
@@ -188,6 +203,10 @@ public static class MadeOnWindows
         {
             m.TimeConfig["timerElapsedAlertThresholdSeconds"] = 300;
             m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
+        });
+        Module(ModuleModel.CreatePerson("Jo", "Park", "Vocals"), m =>
+        {
+            (m.Settings["source"], m.Settings["pcoTeamName"], m.Settings["pcoPositionName"], m.Settings["pcoAssignmentSlot"]) = ("pcoTeam", "Band", "Vocals", 1);
         });
         PlanningCenterTiles(session, Module);
         GearTiles(session, Module);
@@ -210,6 +229,7 @@ public static class MadeOnWindows
         {
             (json["rundownNowMarkerSource"], json["rundownRowDensity"], json["rundownOverflowBehavior"], json["rundownMinimumScale"]) = ("pcoLive", "compact", "startAtCurrent", 0.4);
             (json["rundownServiceTimeCellStyle"], json["rundownLeaderStyle"], json["rundownVisibleNoteCategories"]) = ("dots", "initials", "Audio");
+            json["rundownLeaderPhotoSource"] = "localThenPlanningCenter";
             config.SetShown(RundownColumn.Leader, true);
             config.SetShown(RundownColumn.Author, true);
             config.SetWidth(RundownColumn.Author, 160);
@@ -232,6 +252,7 @@ public static class MadeOnWindows
         });
         if (!session.StorePlan(session.Tab!.Id, PcoSnapshot.Key(session.Tab.Json), Task.Run(() => FakePlanningCenter.LoadPlan(times)).Result))
             throw new InvalidOperationException("The plan wasn't stored.");
+        session.StoreNote(session.Tab.Id, "100", "i1", "Cue the choir", new(2026, 12, 6, 14, 0, 0, TimeSpan.Zero));
     }
 
     /// <summary>Modules that show gear on the network, with every choice the sidebar offers.</summary>

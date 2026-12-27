@@ -80,7 +80,9 @@ public sealed class OnlineAccount(OAuthProvider provider, HttpClient http, Conne
         if (tokens.Access != refused && tokens.ExpiresAt > Now().AddMinutes(5)) return tokens.Access;
         if (string.IsNullOrEmpty(tokens.Refresh)) return tokens.Access != refused && tokens.ExpiresAt > Now() ? tokens.Access : throw SignedOut;
         // A refresh token may work only once, so everyone who needs a new one shares the same refresh.
-        var running = refresh ??= Renew(tokens);
+        // One that has ended is never waited for again, or everyone would keep getting its token.
+        Task<Tokens> running;
+        lock (saved) running = refresh is { IsCompleted: false } still ? still : refresh = Renew(tokens);
         try { return (await running).Access; }
         // It has a few minutes left, so a passing problem doesn't matter yet.
         catch (OnlineException e) when (e.Status != 401 && tokens.Access != refused && tokens.ExpiresAt > Now().AddSeconds(30)) { return tokens.Access; }
@@ -101,7 +103,6 @@ public sealed class OnlineAccount(OAuthProvider provider, HttpClient http, Conne
             if (Load() is { } now && now.Access == old.Access) saved.SetSecret(Key, "");
             throw SignedOut;
         }
-        finally { refresh = null; }
     }
 
     private async Task<Tokens> Exchange(string? oldRefresh, CancellationToken stop, params (string, string)[] form)

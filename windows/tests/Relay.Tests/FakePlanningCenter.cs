@@ -57,6 +57,7 @@ public sealed class FakePlanningCenter : HttpMessageHandler
         {
             "/oauth/token" => """{"access_token":"fresh","refresh_token":"next","expires_in":7200}""",
             "/people/v2/me" => """{"data":{"type":"Person","id":"1","attributes":{"name":"Alex Kim"}}}""",
+            "/people/v2/people" => People(Uri.UnescapeDataString(request.RequestUri.Query)),
             "/services/v2/service_types" => List(
                 [Resource("ServiceType", "10", new() { ["name"] = "Sunday Morning" }, ("parent", "Folder", "1")),
                  Resource("ServiceType", "11", new() { ["name"] = "Youth" }, ("parent", "Folder", "2"))],
@@ -128,6 +129,21 @@ public sealed class FakePlanningCenter : HttpMessageHandler
         JsonNode Time(string id, DateTimeOffset at, string type) =>
             Resource("PlanTime", id, new() { ["name"] = null, ["starts_at"] = at.AddDays(days).ToString("yyyy-MM-ddTHH:mm:ssZ"), ["time_type"] = type });
         return List([Time("t1", First, "service"), Time("t2", Second, "service")]);
+    }
+
+    private static string People(string query)
+    {
+        JsonNode Someone(string id, string first, string last, string avatar) =>
+            Resource("Person", id, new() { ["name"] = $"{first} {last}", ["first_name"] = first, ["last_name"] = last, ["avatar"] = avatar });
+        const string none = "https://avatars.planningcenteronline.com/uploads/initials/";
+        return List(
+        [
+            .. new[]
+            {
+                Someone("p2", "Robin", "Cruz", "https://avatars.planningcenteronline.com/uploads/person/2/photo.jpg"),
+                Someone("p7", "Alex", "Smith", none + "AS.png"), Someone("p8", "Alex", "Smith", none + "AS.png"), Someone("p9", "Alexander", "Smith", none + "AS.png"),
+            }.Where(p => query.Contains("search_name]=" + ((JsonObject)p).Obj("attributes")!.Str("first_name")![..4], StringComparison.OrdinalIgnoreCase)),
+        ]);
     }
 
     private static string Members()

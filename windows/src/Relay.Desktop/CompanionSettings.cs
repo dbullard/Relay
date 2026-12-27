@@ -76,7 +76,7 @@ public sealed class CompanionSettingsPage(Gear gear, LiveValues values) : Connec
             Ui.Text("Values to read", 13, 600),
             Ui.Wrapped("Relay offers each one as a variable. In Companion, copy it from the Variables page.", 11),
             list, Ui.Split(field, add),
-            .. problem is null ? Array.Empty<Control>() : [Ui.Wrapped(problem, 11, NodeCard.Orange)],
+            .. problem is null ? Array.Empty<Control>() : [Ui.Wrapped(problem, 11, Ui.Orange)],
         ];
     }
 

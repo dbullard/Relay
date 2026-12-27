@@ -68,7 +68,7 @@ public static class RunnerBadge
                 if (missing.Length == 0 && !isLive) return null;
                 return new(missing.Length > 0 ? "Some Sends Are Missing" : "Sends from Here", "Sends from Here",
                     [.. missing, $"This computer runs the dashboard’s automations and sends them. {list} {(others.Count == 1 ? "has" : "have")} it open but {(others.Count == 1 ? "doesn’t" : "don’t")} send, so nothing goes out twice. To run them there instead, choose Run Automations Here on that computer."],
-                    missing.Length > 0 ? Brushes.Orange : Ui.Secondary, missing.Length > 0 ? Warning : SharingUi.MonitorIcon, false);
+                    missing.Length > 0 ? Ui.Orange : Ui.Secondary, missing.Length > 0 ? Warning : SharingUi.MonitorIcon, false);
             default: return null;
         }
     }

@@ -161,11 +161,11 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
             case "midi": Midi_(rows, action.Obj("midi") ?? [], Change); break;
             case "klang" or "music":
                 void Inside(string key, Action<JsonObject> edit, SessionChange how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how);
-                rows.Children.Add(kind == "klang" ? GearForms.Klang(action.Obj(kind) ?? [], context, Inside) : GearForms.Music(action.Obj(kind) ?? [], context, Inside));
+                rows.Children.Add(kind == "klang" ? new GearForms(Ui).Klang(action.Obj(kind) ?? [], context, Inside) : new GearForms(Ui).Music(action.Obj(kind) ?? [], context, Inside));
                 break;
             case "companion":
                 var companion = action.Obj(kind) ?? [];
-                rows.Children.Add(GearForms.Companion(companion, context, (key, edit, how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how),
+                rows.Children.Add(new GearForms(Ui).Companion(companion, context, (key, edit, how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how),
                     Ui.Field("Value", companion.Str("variableValue") ?? "", v => Change("value", a => { if (a.Obj(kind) is { } inside) inside["variableValue"] = v; }), "Value")));
                 break;
             default: rows.Children.Add(Ui.Wrapped("This command isn’t on Windows yet. Its settings are kept as they are for Relay for Mac.", 11)); break;
@@ -237,7 +237,7 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         string kind = midi.Str("kind") ?? "noteOn";
         Control Whole(string name, string key, int min, int max, int usual) => Ui.Setting(name, Ui.Number(name, midi.Int(key) ?? usual, min, max, v => Set(key, (int)v)));
         rows.Children.Add(Ui.Text("Destination"));
-        rows.Children.Add(NodeForm.MidiDevice(context.Automations.Midi, midi.Int("destinationID"), v => Set("destinationID", v, All), refresh));
+        rows.Children.Add(NodeForm.MidiDevice(Ui, context.Automations.Midi, midi.Int("destinationID"), v => Set("destinationID", v, All), refresh));
         rows.Children.Add(Ui.Setting("Message", Ui.Choice("Message", Known([.. Choices.MidiKinds.Where(k => k.Value != "sysex")], kind), kind, v => Set("kind", v, All))));
         rows.Children.Add(Whole("Channel", "channel", 1, 16, 1));
         if (kind is "noteOn" or "noteOff")

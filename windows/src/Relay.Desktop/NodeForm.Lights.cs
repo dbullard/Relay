@@ -51,7 +51,7 @@ public sealed partial class NodeForm
         bool playsScene = action.Kind == "activateScene" && action.Scene is { Length: > 0 } && scenes.Any(s => s.Scene.Id == action.Scene);
         var chosenLights = lights.Where(l => action.Lights.Contains(l.Id)).ToList();
         var rows = Rows(connection);
-        var refresh = Ui.Plain("Refresh Devices", () => { });
+        var refresh = OnBlack.Plain("Refresh Devices", () => { });
         var status = Note("");
         status.IsVisible = false;
         refresh.Click += async (_, _) =>
@@ -72,7 +72,7 @@ public sealed partial class NodeForm
             catch (GearException e) { said = e.Message; }
             (status.Text, status.IsVisible, refresh.IsEnabled) = (said, true, true);
         };
-        rows.Children.Add(Ui.Split(Ui.Text(profile.ProviderName, 11.5, 400, Ui.Secondary), refresh));
+        rows.Children.Add(OnBlack.Split(OnBlack.Text(profile.ProviderName, 11.5, 400, OnBlack.Secondary), refresh));
         rows.Children.Add(status);
 
         // What it controls
@@ -80,10 +80,10 @@ public sealed partial class NodeForm
             : chosenLights.Count == 0 ? $"{action.Lights.Count} device{(action.Lights.Count == 1 ? "" : "s")}" : chosenLights.Count == 1 ? chosenLights[0].Name : $"{chosenLights[0].Name} +{chosenLights.Count - 1} more";
         // Open to begin with while nothing's chosen.
         bool isOpen = view.OpenRows.Contains(node.Id + "targets") != (action.Lights.Count == 0);
-        var name = Ui.Text(target, 12.5, 600);
+        var name = OnBlack.Text(target, 12.5, 600);
         (name.TextTrimming, name.MaxWidth) = (TextTrimming.CharacterEllipsis, 300);
-        var summary = Ui.Button(Ui.Split(Ui.Row(7, Ui.Icon(playsScene ? Icons.Sparkles : NodeIcons.Bulb, 13, Ui.Secondary), name), Ui.Icon(isOpen ? Icons.ChevronDown : Icons.ChevronRight, 12, Ui.Secondary)),
-            () => ToggleOpen("targets"), null, 8, Ui.Fill);
+        var summary = OnBlack.Button(OnBlack.Split(OnBlack.Row(7, OnBlack.Icon(playsScene ? Icons.Sparkles : NodeIcons.Bulb, 13, OnBlack.Secondary), name), OnBlack.Icon(isOpen ? Icons.ChevronDown : Icons.ChevronRight, 12, OnBlack.Secondary)),
+            () => ToggleOpen("targets"), null, 8, OnBlack.Fill);
         (summary.HorizontalAlignment, summary.HorizontalContentAlignment, summary.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(10, 7));
         AutomationProperties.SetName(summary, "Devices and scenes");
         rows.Children.Add(summary);
@@ -108,9 +108,9 @@ public sealed partial class NodeForm
         }
         if (!playsScene) foreach (var control in LightValues(profile, action, chosenLights)) rows.Children.Add(control);
 
-        rows.Children.Add(Ui.Divider());
+        rows.Children.Add(OnBlack.Divider());
         bool advanced = view.OpenRows.Contains(node.Id + "advanced");
-        var more = Ui.Button(Ui.Row(6, Ui.Icon(advanced ? Icons.ChevronDown : Icons.ChevronRight, 11, Ui.Secondary), Ui.Text("Advanced", 12, 600, Ui.Secondary)), () => ToggleOpen("advanced"));
+        var more = OnBlack.Button(OnBlack.Row(6, OnBlack.Icon(advanced ? Icons.ChevronDown : Icons.ChevronRight, 11, OnBlack.Secondary), OnBlack.Text("Advanced", 12, 600, OnBlack.Secondary)), () => ToggleOpen("advanced"));
         more.HorizontalAlignment = HorizontalAlignment.Left;
         rows.Children.Add(more);
         if (advanced)
@@ -129,13 +129,13 @@ public sealed partial class NodeForm
         if (profile.Lights.Count == 0) return Rows(Note("No devices have been discovered for this connection yet."));
         Button Row(string icon, string text, bool isChosen, string? note, Action press)
         {
-            var words = Ui.Row(8, Ui.Icon(isChosen ? Icons.CheckCircle : Icons.DashedCircle, 14, isChosen ? Ui.Accent : Ui.Secondary), Ui.Icon(icon, 12, Ui.Secondary), Ui.Text(text, 12));
-            var button = Ui.Button(note is null ? words : Ui.Split(words, Ui.Text(note, 11, 400, Ui.Secondary)), press, null, 6);
+            var words = OnBlack.Row(8, OnBlack.Icon(isChosen ? Icons.CheckCircle : Icons.DashedCircle, 14, isChosen ? OnBlack.Accent : OnBlack.Secondary), OnBlack.Icon(icon, 12, OnBlack.Secondary), OnBlack.Text(text, 12));
+            var button = OnBlack.Button(note is null ? words : OnBlack.Split(words, OnBlack.Text(note, 11, 400, OnBlack.Secondary)), press, null, 6);
             (button.HorizontalAlignment, button.HorizontalContentAlignment, button.Padding) = (HorizontalAlignment.Stretch, note is null ? HorizontalAlignment.Left : HorizontalAlignment.Stretch, new(4, 3));
             AutomationProperties.SetName(button, isChosen ? $"{text}, chosen" : text);
             return button;
         }
-        var list = Ui.Column(3, Ui.Text("Devices & Groups", 11, 600, Ui.Secondary));
+        var list = OnBlack.Column(3, OnBlack.Text("Devices & Groups", 11, 600, OnBlack.Secondary));
         foreach (var light in profile.Lights)
             list.Children.Add(Row(light.IsGroup ? Icons.Grid : NodeIcons.Bulb, light.Name, !playsScene && action.Lights.Contains(light.Id), light.IsOnline is { } on ? on ? "Online" : "Offline" : null, () =>
             {
@@ -155,7 +155,7 @@ public sealed partial class NodeForm
             list.Children.Add(Note(profile.Provider == LightProfile.Govee ? "Govee cloud API may rate-limit rapid multi-device calls. Using a Scene below is more reliable." : "Action options are limited to capabilities shared by all selected devices."));
         if (profile.Scenes is { Count: > 0 } scenes)
         {
-            list.Children.Add(Ui.Text("Scenes", 11, 600, Ui.Secondary));
+            list.Children.Add(OnBlack.Text("Scenes", 11, 600, OnBlack.Secondary));
             foreach (var (scene, light) in scenes)
                 list.Children.Add(Row(Icons.Sparkles, scene.Name, playsScene && action.Scene == scene.Id, null, () =>
                 {
@@ -166,7 +166,7 @@ public sealed partial class NodeForm
                         (a["kind"], a["sceneID"], s["sceneName"]) = ("activateScene", scene.Id, scene.Name);
                     });
                 }));
-            if (playsScene) list.Children.Add(Ui.Plain("Switch to device control", () => EditLight("lights", ForgetScene)));
+            if (playsScene) list.Children.Add(OnBlack.Plain("Switch to device control", () => EditLight("lights", ForgetScene)));
         }
         return list;
     }
@@ -187,7 +187,7 @@ public sealed partial class NodeForm
         }, SessionChange.Content);
         Control Slide(string name, double value, double min, double max, double step, string unit, Action<double> changed)
         {
-            var shown = Ui.Text($"{value:0}{unit}", 12, 500);
+            var shown = OnBlack.Text($"{value:0}{unit}", 12, 500);
             var slider = new Slider { Minimum = min, Maximum = max, Value = value, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5 };
             AutomationProperties.SetName(slider, name);
             slider.PropertyChanged += (_, e) =>
@@ -196,7 +196,7 @@ public sealed partial class NodeForm
                 shown.Text = $"{slider.Value:0}{unit}";
                 changed(slider.Value);
             };
-            return Ui.Column(2, Ui.Split(Ui.Text(name, 12, 400, Ui.Secondary), shown), slider);
+            return OnBlack.Column(2, OnBlack.Split(OnBlack.Text(name, 12, 400, OnBlack.Secondary), shown), slider);
         }
         switch (action.Kind)
         {
@@ -205,15 +205,15 @@ public sealed partial class NodeForm
                 break;
             case "setColor":
                 var swatch = new Border { Width = 42, Height = 24, CornerRadius = new(6), Background = Shade(action.Color) };
-                var hex = Ui.Text(action.Color?.Hex ?? "Enter a 6-digit hex color", 11, 400, Ui.Secondary);
+                var hex = OnBlack.Text(action.Color?.Hex ?? "Enter a 6-digit hex color", 11, 400, OnBlack.Secondary);
                 hex.VerticalAlignment = VerticalAlignment.Center;
-                yield return Wide("Color", Ui.Field("Hex color (#RRGGBB)", action.Color?.Hex ?? "", v =>
+                yield return Wide("Color", OnBlack.Field("Hex color (#RRGGBB)", action.Color?.Hex ?? "", v =>
                 {
                     var color = LightColor.Parse(v);
                     (swatch.Background, hex.Text) = (Shade(color), color?.Hex ?? "Enter a 6-digit hex color");
                     Put("color", color?.ToJson());
                 }, "Hex color (#RRGGBB)"));
-                yield return Ui.Row(8, swatch, hex);
+                yield return OnBlack.Row(8, swatch, hex);
                 break;
             case "setColorTemperature":
                 yield return Slide("Color Temperature", action.Kelvin ?? 3500, 2000, 6500, 100, "K", v => Put("colorTemperatureKelvin", (int)Math.Round(v)));
@@ -226,17 +226,17 @@ public sealed partial class NodeForm
                     })));
                 else
                 {
-                    yield return Wide("Scene", Ui.Field("Scene or effect name / ID", action.Scene ?? "", v => EditLight("sceneID", (s, a) => (a["sceneID"], s["sceneName"]) = (v.Trim(), v.Trim()), SessionChange.Content), "Scene or effect name / ID"));
+                    yield return Wide("Scene", OnBlack.Field("Scene or effect name / ID", action.Scene ?? "", v => EditLight("sceneID", (s, a) => (a["sceneID"], s["sceneName"]) = (v.Trim(), v.Trim()), SessionChange.Content), "Scene or effect name / ID"));
                     yield return Note(profile.Provider == LightProfile.Govee
                         ? "Enter a number — e.g. 1, 2, 3. Govee identifies scenes by integer, not by name. To find a scene's number: open the Govee app, tap the device, go to Effects, and long-press an effect. If you type a discovered scene name it will be resolved automatically."
                         : "No scenes were returned for this device. Enter the scene name or ID manually if the device supports scenes.");
                 }
                 break;
             case "flash":
-                yield return Wide("Flashes", Ui.Row(0, PlainNumber("Flashes", action.Flashes, 1, 10, true, v => Put("flashCount", (int)v))));
+                yield return Wide("Flashes", OnBlack.Row(0, PlainNumber(OnBlack, "Flashes", action.Flashes, 1, 10, true, v => Put("flashCount", (int)v))));
                 yield return Note("Turns the light off then on rapidly. Ends with the light on.");
                 break;
         }
-        static IBrush Shade(LightColor? c) => c is null ? Ui.Fill : new SolidColorBrush(Color.FromRgb((byte)(c.Rgb >> 16), (byte)(c.Rgb >> 8), (byte)c.Rgb)).ToImmutable();
+        static IBrush Shade(LightColor? c) => c is null ? OnBlack.Fill : new SolidColorBrush(Color.FromRgb((byte)(c.Rgb >> 16), (byte)(c.Rgb >> 8), (byte)c.Rgb)).ToImmutable();
     }
 }

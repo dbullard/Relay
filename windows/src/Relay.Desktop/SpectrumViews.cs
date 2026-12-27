@@ -70,7 +70,7 @@ public abstract class SpectrumView : GearView
 
     protected static Border Paused()
     {
-        var words = Ui.Text("Paused", 11, 400, Ui.White(0.7));
+        var words = OnBlack.Text("Paused", 11, 400, OnBlack.White(0.7));
         return new() { Child = words, Background = new SolidColorBrush(Colors.Black, 0.35).ToImmutable(), CornerRadius = new(8), Padding = new(10, 6), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     }
 
@@ -88,13 +88,13 @@ public abstract class SpectrumView : GearView
 
     protected static StackPanel NoSignal(string why)
     {
-        var words = Ui.Column(2, Ui.Text("No signal from input", 11, 600, Brushes.Orange), Ui.Wrapped(why, 11, Ui.Secondary));
+        var words = OnBlack.Column(2, OnBlack.Text("No signal from input", 11, 600, Brushes.Orange), OnBlack.Wrapped(why, 11, OnBlack.Secondary));
         foreach (var line in words.Children.OfType<TextBlock>()) line.TextAlignment = TextAlignment.Center;
         (words.Margin, words.VerticalAlignment, words.IsHitTestVisible) = (new(10, 0), VerticalAlignment.Center, false);
         return words;
     }
 
-    protected static readonly IPen Crosshair = new Pen(Ui.White(0.5), 0.75).ToImmutable();
+    protected static readonly IPen Crosshair = new Pen(OnBlack.White(0.5), 0.75).ToImmutable();
 
     protected static string Level(double db, string unit) => db.ToString("0.0", CultureInfo.InvariantCulture) + " " + unit;
 
@@ -209,7 +209,7 @@ public sealed class RtaView : SpectrumView
         if (!Context.IsLive || !settings.IsEnabled) panel.Children.Add(Paused());
         else if (traces.Values.All(t => t.Now() is null))
         {
-            var waiting = Ui.Text("Waiting…", 11, 400, Ui.Secondary);
+            var waiting = OnBlack.Text("Waiting…", 11, 400, OnBlack.Secondary);
             waiting.HorizontalAlignment = HorizontalAlignment.Center;
             panel.Children.Add(Failure is null ? waiting : NoSignal(Failure));
         }
@@ -221,16 +221,16 @@ public sealed class RtaView : SpectrumView
 
     private StackPanel Legend(IReadOnlyList<AudioInput> inputs)
     {
-        var row = Ui.Row(6);
+        var row = OnBlack.Row(6);
         (row.Margin, row.HorizontalAlignment, row.VerticalAlignment, row.IsHitTestVisible) = (new(6), HorizontalAlignment.Left, VerticalAlignment.Top, Context.IsLive);
         foreach (var input in inputs)
         {
             bool off = hidden.Contains(input.Id);
             var color = input.Color.ToBrush();
-            var name = Ui.Text(input.Name, 11, 500, Brushes.White);
+            var name = OnBlack.Text(input.Name, 11, 500, Brushes.White);
             (name.TextTrimming, name.MaxWidth) = (TextTrimming.CharacterEllipsis, 84);
             if (off) name.TextDecorations = TextDecorations.Strikethrough;
-            var chip = Ui.Button(Ui.Row(4, off ? Ui.Icon(Icons.EyeOff, 10, color) : new Ellipse { Width = 7, Height = 7, Fill = color, VerticalAlignment = VerticalAlignment.Center }, name), () =>
+            var chip = OnBlack.Button(OnBlack.Row(4, off ? OnBlack.Icon(Icons.EyeOff, 10, color) : new Ellipse { Width = 7, Height = 7, Fill = color, VerticalAlignment = VerticalAlignment.Center }, name), () =>
             {
                 if (!hidden.Remove(input.Id)) hidden.Add(input.Id);
                 // Remembered while this dashboard is open, for when the tile is drawn again.
@@ -279,16 +279,16 @@ public sealed class RtaView : SpectrumView
             for (double db = Math.Ceiling(s.Range.Low / step) * step; db <= s.Range.High; db += step)
             {
                 double y = Y(db, height);
-                to.DrawLine(new Pen(Ui.White(db == 0 ? 0.3 : 0.12), 0.5), new(0, y), new(width, y));
+                to.DrawLine(new Pen(OnBlack.White(db == 0 ? 0.3 : 0.12), 0.5), new(0, y), new(width, y));
             }
             foreach (var (hz, name) in Octaves)
             {
                 if (Band(hz) is not { } band) continue;
                 double x = (band + 0.5) * slot;
-                to.DrawLine(new Pen(Ui.White(0.1), 0.5), new(x, Top), new(x, height));
-                if (s.ShowsFrequencies) Drawn.Write(to, Drawn.Words(name, width / Octaves.Length >= 26 ? 11 : 9, Ui.White(0.75)), x, height + 11, 0.5);
+                to.DrawLine(new Pen(OnBlack.White(0.1), 0.5), new(x, Top), new(x, height));
+                if (s.ShowsFrequencies) Drawn.Write(to, Drawn.Words(name, width / Octaves.Length >= 26 ? 11 : 9, OnBlack.White(0.75)), x, height + 11, 0.5);
             }
-            if (s.ShowsFrequencies) to.DrawLine(new Pen(Ui.White(0.15), 0.5), new(0, height), new(width, height));
+            if (s.ShowsFrequencies) to.DrawLine(new Pen(OnBlack.White(0.15), 0.5), new(0, height), new(width, height));
 
             var shown = inputs.Where(i => !owner.hidden.Contains(i.Id)).Select(i => (Input: i, Now: owner.traces.GetValueOrDefault(i.Id)?.Now())).Where(t => t.Now is not null)
                 .Select(t => (t.Input, t.Now!.Value.Levels, t.Now.Value.Peaks)).ToList();
@@ -303,7 +303,7 @@ public sealed class RtaView : SpectrumView
                 for (double db = Math.Ceiling(s.Range.Low / step) * step; db <= s.Range.High; db += step)
                 {
                     double y = Y(db, height) - 1;
-                    if (y > words) to.DrawText(Drawn.Words($"{db:0}", words, Ui.White(0.75)), new(2, y - words * 1.25));
+                    if (y > words) to.DrawText(Drawn.Words($"{db:0}", words, OnBlack.White(0.75)), new(2, y - words * 1.25));
                 }
 
             if (owner.Pointing is not { } at || shown.Count == 0 || at.X < 0 || at.X > width || at.Y < 0 || at.Y > height) return;
@@ -323,7 +323,7 @@ public sealed class RtaView : SpectrumView
             double bar = slot - (slot > 4 ? Math.Min(1, slot * 0.15) : 0);
             var usual = new SolidColorBrush(input.Color.ToColor(), s.Opacity);
             IBrush[] limits = s.HasLimits ? [.. new[] { s.Normal, s.WarningColor, s.AlertColor }.Select(c => new SolidColorBrush(c.ToColor(), s.Opacity))] : [];
-            var peak = Ui.White(Math.Min(1, 0.7 * s.Opacity));
+            var peak = OnBlack.White(Math.Min(1, 0.7 * s.Opacity));
             for (int i = 0; i < levels.Length; i++)
             {
                 double y = Y(levels[i], height), x = i * slot;
@@ -458,10 +458,10 @@ public sealed class SpectrographView : SpectrumView
             {
                 if (hz < low || hz > high) continue;
                 double x = width * Across(hz);
-                to.DrawLine(new Pen(Ui.White(0.12), 0.5), new(x, 0), new(x, height));
+                to.DrawLine(new Pen(OnBlack.White(0.12), 0.5), new(x, 0), new(x, height));
                 if (!s.ShowsFrequencies) continue;
                 // Moved in from the tile's corners, and left out where it would touch the one before.
-                var words = Drawn.Words(name, size, Ui.White(0.75), 500);
+                var words = Drawn.Words(name, size, OnBlack.White(0.75), 500);
                 double left = Math.Clamp(x - words.Width / 2, 6, Math.Max(6, width - 6 - words.Width));
                 if (left < last + 4) continue;
                 Drawn.Write(to, words, left, height + 10, 0);

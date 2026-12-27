@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Relay
 
@@ -41,11 +43,35 @@ final class WindowsDashboardContractTests: XCTestCase {
             return XCTFail("unexpected modules: \(kinds)")
         }
         XCTAssertEqual(String(text.content.characters), "Doors at 9:00")
+        // Fonts, colors and paragraph styles are archived by hand on Windows, so check that macOS opens them.
+        XCTAssertEqual(text.alignment, .center)
+        XCTAssertEqual(text.lineSpacing, 6.5)
+        let words = TextModuleDisplayText.attributedString(for: text.content)
+        let first = words.attributes(at: 0, effectiveRange: nil)
+        let font = try XCTUnwrap(first[.font] as? NSFont)
+        XCTAssertEqual(font.pointSize, 28)
+        XCTAssertEqual(font.familyName, NSFont.systemFont(ofSize: 28).familyName)
+        XCTAssertEqual(NSFontManager.shared.traits(of: font).intersection([.boldFontMask, .italicFontMask]), [.boldFontMask, .italicFontMask])
+        let color = try XCTUnwrap((first[.foregroundColor] as? NSColor)?.usingColorSpace(.sRGB))
+        XCTAssertEqual(color.redComponent, 1, accuracy: 0.03)
+        XCTAssertEqual(color.greenComponent, 0.5, accuracy: 0.03)
+        XCTAssertEqual(color.blueComponent, 0.25, accuracy: 0.03)
+        let paragraph = try XCTUnwrap(first[.paragraphStyle] as? NSParagraphStyle)
+        XCTAssertEqual(paragraph.alignment, .center)
+        XCTAssertEqual(paragraph.lineSpacing, 6.5)
+        XCTAssertEqual(first[.kern] as? Double, 2)
+        XCTAssertEqual(first[.underlineStyle] as? Int, 1)
+        XCTAssertEqual((words.attribute(.font, at: 10, effectiveRange: nil) as? NSFont)?.fontName, "Arial-BoldMT")
 
         let host = try XCTUnwrap(tiles[2].modules)
-        XCTAssertEqual(host.count, 3)
+        XCTAssertEqual(host.count, 4)
         guard case .person(let person) = host[0].kind else { return XCTFail("expected a person") }
         XCTAssertEqual(person.name, "Sam Lee")
+        XCTAssertEqual(person.pcoPersonID, "77")
+        guard case .person(let scheduled) = host[3].kind else { return XCTFail("expected a person") }
+        XCTAssertEqual(scheduled.source, .pcoTeam)
+        XCTAssertEqual(scheduled.pcoPositionName, "Vocals")
+        XCTAssertEqual(scheduled.pcoAssignmentSlot, 1)
         XCTAssertEqual(host[1].timeConfig?.modeRaw, "countdown")
         XCTAssertEqual(host[1].timeConfig?.countdownSeconds, 600)
         XCTAssertEqual(host[2].timeConfig?.timerElapsedAlertThresholdSeconds, 300)
@@ -76,7 +102,11 @@ final class WindowsDashboardContractTests: XCTestCase {
     private func compare(_ written: Any, _ kept: Any?, at path: String, into lost: inout [String]) {
         switch (written, kept) {
         case (let a as [String: Any], let b as [String: Any]):
-            for key in a.keys.sorted() { compare(a[key]!, b[key], at: "\(path).\(key)", into: &lost) }
+            for key in a.keys.sorted() {
+                // macOS archives these again in bytes of its own. What they say is checked above.
+                if ["NSFont", "NSColor", "NSParagraphStyle"].contains(key), b[key] is String { continue }
+                compare(a[key]!, b[key], at: "\(path).\(key)", into: &lost)
+            }
         case (let a as [Any], let b as [Any]) where a.count == b.count:
             for (index, value) in a.enumerated() { compare(value, b[index], at: "\(path)[\(index)]", into: &lost) }
         case (let a as [Any], nil) where a.isEmpty: break
@@ -108,6 +138,7 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(song.startDatesByLabel[nine], ISO8601DateFormatter().date(from: "2026-12-06T15:00:00Z"))
         XCTAssertEqual(song.leaders.map(\.name), ["Robin Cruz", "Jo Park"])
         XCTAssertEqual(song.meterText, "4/4")
+        XCTAssertEqual(tab.pcoItemNotes.note(planID: "100", itemID: "i1"), "Cue the choir")
 
         let modules = try XCTUnwrap(tab.tiles[3].modules)
         guard modules.count == 2, case .pcoRundown = modules[0].kind, case .pcoLive(let live) = modules[1].kind else {
@@ -120,6 +151,7 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(config.rundownRowDensity, .compact)
         XCTAssertEqual(config.rundownServiceTimeCellStyle, .dots)
         XCTAssertEqual(config.rundownLeaderStyle, .initials)
+        XCTAssertEqual(config.rundownLeaderPhotoSource, .localThenPlanningCenter)
         XCTAssertEqual(config.rundownColumnOrderKeys.first, .item)
         XCTAssertEqual(config.rundownColumnWidthMode(.item), .fill)
         XCTAssertTrue(config.rundownColumnWraps(.item))

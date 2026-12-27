@@ -47,8 +47,8 @@ public sealed partial class NodeForm
 
     private static StackPanel Heading(string text, params Control[] buttons)
     {
-        var row = Ui.Row(6, buttons);
-        return Ui.Column(0, Ui.Split(Ui.Text(text, 11, 600, Ui.Secondary), row));
+        var row = OnBlack.Row(6, buttons);
+        return OnBlack.Column(0, OnBlack.Split(OnBlack.Text(text, 11, 600, OnBlack.Secondary), row));
     }
 
     // Console
@@ -75,7 +75,7 @@ public sealed partial class NodeForm
         if (members is not null) sections.Add(("names", $"Assignments {members.Count}", ""));
         if (titles is not null) sections.Add(("snapshots", $"Snapshots {titles.Count}", ""));
         string shown = view.Sections.GetValueOrDefault(node.Id) is { } last && sections.Any(s => s.Item1 == last) ? last : "actions";
-        var tabs = sections.Count == 1 ? null : Ui.Segments(sections, shown, v =>
+        var tabs = sections.Count == 1 ? null : OnBlack.Segments(sections, shown, v =>
         {
             view.Sections[node.Id] = v;
             view.RebuildCard(node.Id);
@@ -88,7 +88,7 @@ public sealed partial class NodeForm
 
     private Button TestButton(string text, string part, bool enabled, string what, DeviceProfile device)
     {
-        var button = Ui.Plain(text, () => view.RunPart(node, part, what, device), enabled: enabled);
+        var button = OnBlack.Plain(text, () => view.RunPart(node, part, what, device), enabled: enabled);
         AutomationProperties.SetName(button, part == "actions" ? text : $"Test {(part == "names" ? "assignments" : "snapshots")}");
         return button;
     }
@@ -103,14 +103,14 @@ public sealed partial class NodeForm
         string runs = triggers.Count == 0 ? "" : $"Runs when {(triggers.Count == 1 ? triggers[0] : string.Join(", ", triggers.Take(triggers.Count - 1)) + " or " + triggers[^1])} fires";
         var moves = table == ConsoleNode.Digico ? ConsoleNode.List(graph, ConsoleNode.DigicoMidi, node.Id) : [];
         int ready = actions.Concat(moves).Count(a => a.Bool("isEnabled") != false);
-        var add = Ui.Plain("Add Action", () =>
+        var add = OnBlack.Plain("Add Action", () =>
         {
             var made = table switch { ConsoleNode.Qu => QuMidi.Create(), ConsoleNode.Digico => ConsoleNode.NewDigico(), _ => ConsoleNode.NewStandard(device) };
             view.OpenRows.Add(made.Str("id")!);
             EditRows(table, rows => rows.Add(made));
         }, enabled: table != ConsoleNode.Standard || ConsoleAbilities.Of(device).StandardKinds.Any());
         var column = Rows(
-            triggers.Count > 0 ? NodeCard.Note(NodeIcons.Bolt, runs, Ui.Secondary) : NodeCard.Note(NodeIcons.Bolt, "No trigger linked. These actions won’t run on their own. Link a Trigger node, or click Test to send them now.", NodeCard.Orange),
+            triggers.Count > 0 ? NodeCard.Note(NodeIcons.Bolt, runs, OnBlack.Secondary) : NodeCard.Note(NodeIcons.Bolt, "No trigger linked. These actions won’t run on their own. Link a Trigger node, or click Test to send them now.", NodeCard.Orange),
             Heading(table switch { ConsoleNode.Qu => "Qu Actions", ConsoleNode.Digico => "DiGiCo Actions", _ => "Console Actions" }));
         if (actions.Count == 0) column.Children.Add(Note("No actions yet. Click Add Action to add one."));
         foreach (var action in actions)
@@ -119,7 +119,7 @@ public sealed partial class NodeForm
                 () => table switch { ConsoleNode.Qu => QuFields(action, device), ConsoleNode.Digico => DigicoFields(action, device), _ => StandardFields(action, device) }));
         if (table == ConsoleNode.Digico)
         {
-            column.Children.Add(Heading("Snapshots over MIDI · Preview", Ui.Plain("Add", () =>
+            column.Children.Add(Heading("Snapshots over MIDI · Preview", OnBlack.Plain("Add", () =>
             {
                 var made = ConsoleNode.NewSnapshotMove(null);
                 view.OpenRows.Add(made.Str("id")!);
@@ -131,7 +131,7 @@ public sealed partial class NodeForm
                     () => Latest(ConsoleNode.DigicoMidi, move) is var now && now.Str("operation") == "fire" && (now.Int("snapshotNumber") ?? 1) is < 1 or > 509 ? "Snapshot numbers go from 1 to 509." : null, () => MoveFields(move)));
             column.Children.Add(Note("Sent on MIDI channel 16. Turn on MIDI Received Fires Snapshots on the console (Snapshot Control By MIDI)."));
         }
-        column.Children.Add(Ui.Split(add, TestButton(ready == 1 ? "Test 1 Action" : $"Test {ready} Actions", "actions", ready > 0, "the console actions", device)));
+        column.Children.Add(OnBlack.Split(add, TestButton(ready == 1 ? "Test 1 Action" : $"Test {ready} Actions", "actions", ready > 0, "the console actions", device)));
         return column;
     }
 
@@ -143,20 +143,20 @@ public sealed partial class NodeForm
     {
         string id = action.Str("id") ?? "";
         bool isOn = action.Bool("isEnabled") != false, isOpen = view.OpenRows.Contains(id);
-        var enabled = Ui.Label(Ui.Switch($"{title} enabled", isOn, on => EditRow(table, id, r => r["isEnabled"] = on, Rebuild)), isOn ? "Enabled: runs on trigger and Test" : "Disabled: skipped");
+        var enabled = OnBlack.Label(OnBlack.Switch($"{title} enabled", isOn, on => EditRow(table, id, r => r["isEnabled"] = on, Rebuild)), isOn ? "Enabled: runs on trigger and Test" : "Disabled: skipped");
         var words = Live(summary, 11.5);
         (words.TextTrimming, words.TextWrapping, words.VerticalAlignment) = (TextTrimming.CharacterEllipsis, TextWrapping.NoWrap, VerticalAlignment.Center);
-        var warning = Ui.Icon(Icons.Warning, 12, NodeCard.Orange);
+        var warning = OnBlack.Icon(Icons.Warning, 12, NodeCard.Orange);
         var why = Live(() => problem() ?? "", 11, NodeCard.Orange);
         void Warn() => why.IsVisible = warning.IsVisible = problem() is not null;
         live.Add(Warn);
         Warn();
-        var open = Ui.Glyph(isOpen ? Icons.ChevronDown : Icons.ChevronRight, isOpen ? $"Close {title}" : $"Edit {title}", () =>
+        var open = OnBlack.Glyph(isOpen ? Icons.ChevronDown : Icons.ChevronRight, isOpen ? $"Close {title}" : $"Edit {title}", () =>
         {
             if (!view.OpenRows.Remove(id)) view.OpenRows.Add(id);
             view.RebuildCard(node.Id);
         });
-        var name = Ui.Text(title, 12, 600);
+        var name = OnBlack.Text(title, 12, 600);
         name.VerticalAlignment = VerticalAlignment.Center;
         var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), ColumnSpacing = 8, Opacity = isOn ? 1 : 0.55 };
         foreach (var (control, column) in new Control[] { enabled, name, words, warning, open }.Select((c, i) => (c, i)))
@@ -164,20 +164,20 @@ public sealed partial class NodeForm
             Grid.SetColumn(control, column);
             line.Children.Add(control);
         }
-        var body = Ui.Column(8, line);
+        var body = OnBlack.Column(8, line);
         if (isOpen)
         {
             body.Children.Add(fields());
             body.Children.Add(why);
-            var remove = Ui.Plain("Remove", () => EditRows(table, rows => { foreach (var row in rows.OfType<JsonObject>().Where(r => Json.SameId(r.Str("id"), id)).ToList()) rows.Remove(row); }), Ui.Red);
+            var remove = OnBlack.Plain("Remove", () => EditRows(table, rows => { foreach (var row in rows.OfType<JsonObject>().Where(r => Json.SameId(r.Str("id"), id)).ToList()) rows.Remove(row); }), OnBlack.Red);
             remove.HorizontalAlignment = HorizontalAlignment.Left;
             body.Children.Add(remove);
         }
-        return new Border { Child = body, Padding = new(10, 7), CornerRadius = new(8), Background = Ui.Fill };
+        return new Border { Child = body, Padding = new(10, 7), CornerRadius = new(8), Background = OnBlack.Fill };
     }
 
     private TextBox RowNumber(string table, JsonObject action, string name, string key, double min, double max, double usual, bool whole = true, double scale = 1) =>
-        PlainNumber(name, (action.Num(key) ?? usual) * scale, min, max, whole, v => EditRow(table, action.Str("id")!, r => r[key] = whole && scale == 1 ? JsonValue.Create((int)v) : JsonValue.Create(v / scale), key: key));
+        PlainNumber(OnBlack, name, (action.Num(key) ?? usual) * scale, min, max, whole, v => EditRow(table, action.Str("id")!, r => r[key] = whole && scale == 1 ? JsonValue.Create((int)v) : JsonValue.Create(v / scale), key: key));
 
     private static Control Left(Control control)
     {
@@ -185,7 +185,7 @@ public sealed partial class NodeForm
         return control;
     }
 
-    private static StackPanel Unit(Control control, string unit) => Ui.Row(6, control, Ui.Text(unit, 11, 400, Ui.Secondary));
+    private static StackPanel Unit(Control control, string unit) => OnBlack.Row(6, control, OnBlack.Text(unit, 11, 400, OnBlack.Secondary));
 
     /// <summary>A picker of choices for one action.</summary>
     private Grid RowPick(string table, JsonObject action, string label, string key, IReadOnlyList<(string Value, string Name)> choices, string usual, Action<JsonObject>? also = null) =>
@@ -202,7 +202,7 @@ public sealed partial class NodeForm
         string kind = action.Str("kind") ?? "sceneRecall";
         var kinds = ConsoleNode.StandardKinds.Where(k => abilities.StandardKinds.Contains(k.Value)).ToArray();
         return Rows(RowPick(table, action, "Action", "kind", kinds, "sceneRecall"),
-            kind == "sceneRecall" ? Wide("Scene", Ui.Field("Scene", action.Str("sceneNumber") ?? "", v => EditRow(table, action.Str("id")!, r => r["sceneNumber"] = v, key: "scene"), ConsoleNode.IsYamaha(device) ? "1.00" : "1"))
+            kind == "sceneRecall" ? Wide("Scene", OnBlack.Field("Scene", action.Str("sceneNumber") ?? "", v => EditRow(table, action.Str("id")!, r => r["sceneNumber"] = v, key: "scene"), ConsoleNode.IsYamaha(device) ? "1.00" : "1"))
                 : Wide("Channel", Left(RowNumber(table, action, "Channel", "channelIndex", 1, 999, 1))),
             kind == "mute" ? RowPick(table, action, "State", "muteMode", [("on", "Mute"), ("off", "Unmute")], "on") : null,
             kind == "level" ? Wide("Level", Unit(RowNumber(table, action, "Level", "levelDb", -90, 10, 0, false), "dB")) : null,
@@ -220,7 +220,7 @@ public sealed partial class NodeForm
         return Rows(RowPick(table, action, "Action", "kind", ConsoleNode.DigicoKinds, "mute"),
             RowPick(table, action, "Type", "channelType", [.. ConsoleNode.DigicoChannels.Select(c => (c.Value, c.Name))], "inputChannel"), Wide("Ch:", channel),
             kind == "fader" ? Wide("Level", Unit(RowNumber(table, action, "Level", "faderDb", -150, 10, 0, false), "dB"))
-                : Ui.Split(Ui.Text(kind == "solo" ? "Solo On" : "Mute On", 12), Ui.Switch(kind == "solo" ? "Solo On" : "Mute On", action.Bool("boolValue") != false, on => EditRow(table, action.Str("id")!, r => r["boolValue"] = on, Rebuild, "on"))));
+                : OnBlack.Split(OnBlack.Text(kind == "solo" ? "Solo On" : "Mute On", 12), OnBlack.Switch(kind == "solo" ? "Solo On" : "Mute On", action.Bool("boolValue") != false, on => EditRow(table, action.Str("id")!, r => r["boolValue"] = on, Rebuild, "on"))));
     }
 
     private Control MoveFields(JsonObject move)
@@ -267,14 +267,14 @@ public sealed partial class NodeForm
         int value = action.Int("value") ?? 0;
         switch (menu)
         {
-            case "level": rows.Children.Add(Wide("Level", Unit(PlainNumber("Level", Math.Round(QuMidi.ToDb(value), 1), -80, 10, false, v => EditRow(table, id, r => r["value"] = QuMidi.FromDb(v), key: "value")), "dB"))); break;
-            case "pan": rows.Children.Add(Wide("Pan", Unit(PlainNumber("Pan", QuMidi.PanPercent(value), -100, 100, true, v => EditRow(table, id, r => r["value"] = QuMidi.PanValue((int)v), key: "value")), "−100 is left, 100 is right"))); break;
+            case "level": rows.Children.Add(Wide("Level", Unit(PlainNumber(OnBlack, "Level", Math.Round(QuMidi.ToDb(value), 1), -80, 10, false, v => EditRow(table, id, r => r["value"] = QuMidi.FromDb(v), key: "value")), "dB"))); break;
+            case "pan": rows.Children.Add(Wide("Pan", Unit(PlainNumber(OnBlack, "Pan", QuMidi.PanPercent(value), -100, 100, true, v => EditRow(table, id, r => r["value"] = QuMidi.PanValue((int)v), key: "value")), "−100 is left, 100 is right"))); break;
             case "mute": rows.Children.Add(RowPick(table, action, "State", "muteMode", QuMidi.MuteModes, "on")); break;
             case "softKey": rows.Children.Add(Index("Soft Key", "softKey", 16)); break;
             case "sceneRecall":
                 rows.Children.Add(RowPick(table, action, "Mode", "sceneRecallMode", QuMidi.SceneModes, "custom"));
                 bool isStep = action.Str("sceneRecallMode") is "next" or "previous";
-                rows.Children.Add(Wide(isStep ? "From scene" : "Scene", Left(PlainNumber("Scene", QuMidi.Scene(action) ?? 1, 1, QuMidi.Scenes, true, v => EditRow(table, id, r => QuMidi.SetScene(r, (int)v), key: "scene")))));
+                rows.Children.Add(Wide(isStep ? "From scene" : "Scene", Left(PlainNumber(OnBlack, "Scene", QuMidi.Scene(action) ?? 1, 1, QuMidi.Scenes, true, v => EditRow(table, id, r => QuMidi.SetScene(r, (int)v), key: "scene")))));
                 break;
             default:
                 rows.Children.Add(Wide("MSB", Left(RowNumber(table, action, "MSB", "manualMSB", 0, 127, 0))));
@@ -314,21 +314,21 @@ public sealed partial class NodeForm
     {
         var channels = device.Json.Obj("consoleChannelAssignments");
         bool showsSettings = view.OpenRows.Contains(node.Id + "-names");
-        var column = Rows(Heading("Assignments", Ui.Plain("Auto", () => EditDevice(device, j => j["consoleChannelAssignments"] = ConsoleNode.AutoAssign(device, members)), enabled: members.Count > 0),
-                Ui.Plain("Clear", () => EditDevice(device, j =>
+        var column = Rows(Heading("Assignments", OnBlack.Plain("Auto", () => EditDevice(device, j => j["consoleChannelAssignments"] = ConsoleNode.AutoAssign(device, members)), enabled: members.Count > 0),
+                OnBlack.Plain("Clear", () => EditDevice(device, j =>
                 {
                     if (j.Obj("consoleChannelAssignments") is { } all) foreach (var member in members) all.Remove(member.Label);
                 }), enabled: members.Any(m => channels?.Int(m.Label) > 0)),
-                Ui.Plain("Settings", () => Toggle("-names")), TestButton("Test", "names", members.Any(m => channels?.Int(m.Label) > 0), "channel names", device)),
+                OnBlack.Plain("Settings", () => Toggle("-names")), TestButton("Test", "names", members.Any(m => channels?.Int(m.Label) > 0), "channel names", device)),
             Wide("Send when", Follows("assignmentsTriggerNodeId", "Send names when")));
         if (showsSettings) column.Children.Add(NameSettings(device, members));
         if (members.Count == 0) column.Children.Add(Note("No one is on the plan yet. Choose a plan in Tab Settings, or add people to the linked People node."));
         foreach (var member in members.Take(MostRows))
         {
-            var name = Ui.Text(member.Name, 12, 600);
+            var name = OnBlack.Text(member.Name, 12, 600);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             var sent = member.Shown(device.Json.Str("consoleNameFormat"), device.Json.Str("consoleNameCasing"));
-            var words = Ui.Column(1, name, Ui.Text(member.Position.Length > 0 ? $"{member.Position} · {sent}" : sent, 11, 400, Ui.Secondary));
+            var words = OnBlack.Column(1, name, OnBlack.Text(member.Position.Length > 0 ? $"{member.Position} · {sent}" : sent, 11, 400, OnBlack.Secondary));
             var pick = ChannelPick($"Channel for {member.Label}", device, channels?.Int(member.Label), n => EditDevice(device, j =>
             {
                 if (j.Obj("consoleChannelAssignments") is not { } all) j["consoleChannelAssignments"] = all = [];
@@ -336,7 +336,7 @@ public sealed partial class NodeForm
                 else all.Remove(member.Label);
             }));
             pick.Width = 170;
-            column.Children.Add(Ui.Split(words, pick));
+            column.Children.Add(OnBlack.Split(words, pick));
         }
         if (members.Count > MostRows) column.Children.Add(Note($"+ {members.Count - MostRows} more"));
         return column;
@@ -360,35 +360,35 @@ public sealed partial class NodeForm
         var column = Rows(
             Wide("Name Format", Pick("Name Format", [("first", "First Name"), ("last", "Last Name"), ("position", "Position")], device.Json.Str("consoleNameFormat") ?? "first", v => EditDevice(device, j => j["consoleNameFormat"] = v))),
             Wide("Casing", Pick("Casing", [("title", "Title Case"), ("upper", "UPPERCASE")], device.Json.Str("consoleNameCasing") == "upper" ? "upper" : "title", v => EditDevice(device, j => j["consoleNameCasing"] = v))),
-            Ui.Text("Auto Assign Defaults (by Position)", 11, 600, Ui.Secondary),
+            OnBlack.Text("Auto Assign Defaults (by Position)", 11, 600, OnBlack.Secondary),
             Note("Auto gives these channels to these positions first. They’re saved for this console."));
         foreach (var (position, _) in defaults.OrderBy(d => d.Key, StringComparer.CurrentCultureIgnoreCase).ToList())
         {
             var pick = ChannelPick($"Channel for {position}", device, defaults.Int(position), n => Default(position, n));
             pick.Width = 150;
-            column.Children.Add(Ui.Split(Ui.Text(position, 12), pick));
+            column.Children.Add(OnBlack.Split(OnBlack.Text(position, 12), pick));
         }
         List<(string, string)> more = [("", "Add a position…"), .. members.Select(m => m.Position).Where(p => p.Length > 0 && !defaults.ContainsKey(p)).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).Select(p => (p, p))];
         if (more.Count > 1) column.Children.Add(GearForms.Pick("Add a position", more, "", v => { if (v.Length > 0) Default(v, 1); }));
-        return new Border { Child = column, Padding = new(10), CornerRadius = new(8), Background = Ui.Fill };
+        return new Border { Child = column, Padding = new(10), CornerRadius = new(8), Background = OnBlack.Fill };
     }
 
     private Control Snapshots(DeviceProfile device, IReadOnlyList<string> titles)
     {
         bool isX32 = device.Model?.Id is "Behringer_X32" or "Midas_M32";
         var names = ConsoleNode.SnapshotNames(device, titles);
-        var column = Rows(Heading("Snapshots", Ui.Plain("Settings", () => Toggle("-snapshots")), TestButton("Test", "snapshots", names.Count > 0, "snapshot names", device)),
+        var column = Rows(Heading("Snapshots", OnBlack.Plain("Settings", () => Toggle("-snapshots")), TestButton("Test", "snapshots", names.Count > 0, "snapshot names", device)),
             Wide("Send when", Follows("snapshotsTriggerNodeId", "Send snapshots when")));
         if (view.OpenRows.Contains(node.Id + "-snapshots"))
         {
             bool shortens = device.Json.Bool("consoleSnapshotShortenEnabled") == true;
-            var most = PlainNumber("Max Length", device.Json.Int("consoleSnapshotShortenLimit") ?? 12, 6, 32, true, _ => { });
+            var most = PlainNumber(OnBlack, "Max Length", device.Json.Int("consoleSnapshotShortenLimit") ?? 12, 6, 32, true, _ => { });
             most.LostFocus += (_, _) => { if (int.TryParse(most.Text, out int n) && n != (device.Json.Int("consoleSnapshotShortenLimit") ?? 12)) EditDevice(device, j => j["consoleSnapshotShortenLimit"] = n); };
             column.Children.Add(new Border
             {
-                Padding = new(10), CornerRadius = new(8), Background = Ui.Fill,
+                Padding = new(10), CornerRadius = new(8), Background = OnBlack.Fill,
                 Child = Rows(Wide("Casing", Pick("Snapshot casing", [("title", "Title Case"), ("upper", "ALL CAPS")], device.Json.Str("consoleSnapshotNameCasing") == "upper" ? "upper" : "title", v => EditDevice(device, j => j["consoleSnapshotNameCasing"] = v))),
-                    Ui.Split(Ui.Text("Smart shorten", 12), Ui.Switch("Smart shorten", shortens, on => EditDevice(device, j => j["consoleSnapshotShortenEnabled"] = on))),
+                    OnBlack.Split(OnBlack.Text("Smart shorten", 12), OnBlack.Switch("Smart shorten", shortens, on => EditDevice(device, j => j["consoleSnapshotShortenEnabled"] = on))),
                     shortens ? Wide("Max Length", Left(most)) : null),
             });
         }
@@ -396,12 +396,12 @@ public sealed partial class NodeForm
         else if (names[0].Index > 0) column.Children.Add(Note($"Offset: starting at #{names[0].Index}."));
         foreach (var ((index, name), i) in names.Take(MostRows).Select((n, i) => (n, i)))
         {
-            var words = Ui.Text(name, 12);
+            var words = OnBlack.Text(name, 12);
             words.TextTrimming = TextTrimming.CharacterEllipsis;
             Grid.SetColumn(words, 2);
-            var target = Ui.Text(isX32 ? ConsoleNode.CueNumber(index) : $"#{index}", 11.5, 400, Ui.Secondary);
+            var target = OnBlack.Text(isX32 ? ConsoleNode.CueNumber(index) : $"#{index}", 11.5, 400, OnBlack.Secondary);
             Grid.SetColumn(target, 1);
-            column.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("32,56,*"), Children = { Ui.Text($"{i + 1}", 11.5, 400, Ui.Tertiary), target, words } });
+            column.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("32,56,*"), Children = { OnBlack.Text($"{i + 1}", 11.5, 400, OnBlack.Tertiary), target, words } });
         }
         if (names.Count > MostRows) column.Children.Add(Note($"+ {names.Count - MostRows} more"));
         return column;
@@ -421,9 +421,9 @@ public sealed partial class NodeForm
         {
             var teams = People.TeamFilter(graph, node);
             var all = People.TeamsOf(tab).Concat(teams).Distinct().ToList();
-            if (all.Count > 0) column.Children.Add(Ui.Text(teams.Count == 0 ? "Teams: All" : "Teams", 11, 600, Ui.Secondary));
+            if (all.Count > 0) column.Children.Add(OnBlack.Text(teams.Count == 0 ? "Teams: All" : "Teams", 11, 600, OnBlack.Secondary));
             foreach (string team in all)
-                column.Children.Add(Ui.Split(Ui.Text(team, 12), Ui.Switch(team, teams.Contains(team), on =>
+                column.Children.Add(OnBlack.Split(OnBlack.Text(team, 12), OnBlack.Switch(team, teams.Contains(team), on =>
                     EditPart(People.Teams, _ => (on ? teams.Append(team) : teams.Where(t => t != team)).Distinct().Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray() is { Length: > 0 } chosen ? new JsonArray(chosen) : null))));
         }
         var typed = ConsoleNode.List(graph, People.Custom, node.Id);
@@ -432,21 +432,21 @@ public sealed partial class NodeForm
             foreach (var entry in typed)
             {
                 string id = entry.Str("id") ?? "";
-                TextBox Part(string name, string key, string hint) => Ui.Field(name, entry.Str(key) ?? "", v => EditRow(People.Custom, id, r => r[key] = v, key: key), hint);
+                TextBox Part(string name, string key, string hint) => OnBlack.Field(name, entry.Str(key) ?? "", v => EditRow(People.Custom, id, r => r[key] = v, key: key), hint);
                 TextBox position = Part("Position", "position", "Position"), name = Part("Name", "name", "Name");
-                var remove = Ui.Glyph(Icons.Close, "Remove person", () => EditRows(People.Custom, rows => { foreach (var row in rows.OfType<JsonObject>().Where(r => Json.SameId(r.Str("id"), id)).ToList()) rows.Remove(row); }), size: 10);
+                var remove = OnBlack.Glyph(Icons.Close, "Remove person", () => EditRows(People.Custom, rows => { foreach (var row in rows.OfType<JsonObject>().Where(r => Json.SameId(r.Str("id"), id)).ToList()) rows.Remove(row); }), size: 10);
                 Grid.SetColumn(name, 1);
                 Grid.SetColumn(remove, 2);
                 column.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,Auto"), ColumnSpacing = 6, Children = { position, name, remove } });
             }
-            column.Children.Add(Left(Ui.Plain("Add Person", () => EditRows(People.Custom, rows => rows.Add(new JsonObject { ["id"] = Json.NewId(), ["position"] = "", ["name"] = "" })))));
+            column.Children.Add(Left(OnBlack.Plain("Add Person", () => EditRows(People.Custom, rows => rows.Add(new JsonObject { ["id"] = Json.NewId(), ["position"] = "", ["name"] = "" })))));
         }
         if (isCustom) return column;
-        column.Children.Add(Live(() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) ? Listed([.. People.Of(board, now, TabFor(now)).Select(m => m.Label)], "No one is scheduled on this tab’s plan yet.") : "", 12, Ui.Primary));
+        column.Children.Add(Live(() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) ? Listed([.. People.Of(board, now, TabFor(now)).Select(m => m.Label)], "No one is scheduled on this tab’s plan yet.") : "", 12, OnBlack.Primary));
         return column;
     }
 
-    private Control PlanList() => Live(() => Listed(People.Titles(TabFor(node)), "Choose a plan in Tab Settings to list its items."), 12, Ui.Primary);
+    private Control PlanList() => Live(() => Listed(People.Titles(TabFor(node)), "Choose a plan in Tab Settings to list its items."), 12, OnBlack.Primary);
 
     private static string Listed(IReadOnlyList<string> texts, string none) => texts.Count == 0 ? none : string.Join('\n', texts.Take(12)) + (texts.Count > 12 ? $"\n+{texts.Count - 12} more" : "");
 
@@ -490,13 +490,13 @@ public sealed partial class NodeForm
         if (linked.Count > 1)
         {
             var picked = settings.Obj("channelAssignments") ?? [];
-            rows.Children.Add(Heading($"Assignments ({linked.Count})", Ui.Plain("Auto", () => Change("auto", s =>
+            rows.Children.Add(Heading($"Assignments ({linked.Count})", OnBlack.Plain("Auto", () => Change("auto", s =>
             {
                 int first = Math.Clamp(s.Int("channelIndex") ?? 1, 1, numbers.Length);
                 var made = new JsonObject();
                 foreach (var (name, i) in linked.Distinct().Take(numbers.Length).Select((n, i) => (n, i))) made[name] = (first - 1 + i) % numbers.Length + 1;
                 s["channelAssignments"] = made;
-            }, Rebuild)), Ui.Plain("Clear", () => Set("channelAssignments", new JsonObject(), Rebuild))));
+            }, Rebuild)), OnBlack.Plain("Clear", () => Set("channelAssignments", new JsonObject(), Rebuild))));
             foreach (string name in linked.Distinct().Take(MostRows))
             {
                 var pick = GearForms.Pick($"Channel for {name}", [("", "—"), .. numbers], picked.Int(name)?.ToString(CultureInfo.InvariantCulture) ?? "", v => Change("assign", s =>
@@ -506,20 +506,20 @@ public sealed partial class NodeForm
                     else all.Remove(name);
                 }, Rebuild));
                 pick.Width = 150;
-                rows.Children.Add(Ui.Split(Ui.Text(name, 12), pick));
+                rows.Children.Add(OnBlack.Split(OnBlack.Text(name, 12), pick));
             }
             if (picked.Count == 0) rows.Children.Add(Note($"With none picked, they fill the channels from CH {settings.Int("channelIndex") ?? 1} on."));
             return;
         }
         if (linked.Count == 1)
         {
-            rows.Children.Add(Wide("Linked Source", Ui.Text(linked[0], 12.5, 500)));
+            rows.Children.Add(Wide("Linked Source", OnBlack.Text(linked[0], 12.5, 500)));
             return;
         }
         var people = ConsoleNode.Linked(graph, node, People.Node) ? ConsoleNode.Members(graph, node, TabFor) : [];
         if (people.Count == 0)
         {
-            var box = Ui.Field("Channel name", settings.Str("channelName") ?? "", v => Change("name", s => (s["channelName"], s["channelNameSource"]) = (v, "manual")), "Channel name (max 8 chars)");
+            var box = OnBlack.Field("Channel name", settings.Str("channelName") ?? "", v => Change("name", s => (s["channelName"], s["channelNameSource"]) = (v, "manual")), "Channel name (max 8 chars)");
             rows.Children.Add(Wide("Name", box));
             return;
         }
@@ -544,7 +544,7 @@ public sealed partial class NodeForm
         var level = new Slider { Minimum = 0, Maximum = 1, Value = settings.Num("gmFaderValue") ?? 1 };
         AutomationProperties.SetName(level, "GM Fader");
         level.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) Set("gmFaderValue", Math.Round(level.Value, 2)); };
-        var export = Ui.Plain("Export CSV", async () =>
+        var export = OnBlack.Plain("Export CSV", async () =>
             await view.Modules.SaveText("Export CSV", VistaCommand.FileName(Now, usual), VistaCommand.Csv(Now, cues, usual)), enabled: cues.Count > 0);
         return Rows(Heading("OSC Control"), Device("Console", DeviceProfile.Vista, "selectedDeviceID", "Select Vista console"),
             Connections.Devices.Any(d => d.Kind == DeviceProfile.Vista) ? null : Note("Add a Vista Console in Settings › External Devices."),

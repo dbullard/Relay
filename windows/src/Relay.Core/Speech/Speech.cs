@@ -6,7 +6,8 @@ namespace Relay.Core.Speech;
 /// <summary>Turns speech into text. Loading one takes seconds and a lot of memory, so everything shares it.</summary>
 public interface ISpeechRecognizer : IDisposable
 {
-    ISpeechStream Open();
+    /// <param name="language">Such as "es-US", or null for a recognizer that only hears one.</param>
+    ISpeechStream Open(string? language);
 }
 
 /// <summary>One input being recognized. Used from one thread at a time.</summary>
@@ -47,6 +48,7 @@ public sealed class SpeechListener : IDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly AudioLine line;
     private readonly Func<ISpeechRecognizer> recognizer;
+    private readonly string? language;
     private readonly List<float> block = [];
     private int blockRate;
     private long queued;
@@ -55,9 +57,9 @@ public sealed class SpeechListener : IDisposable
     /// <summary>A line so far, or a whole one.</summary>
     public event Action<string, bool>? Heard;
 
-    public SpeechListener(IAudioCapture capture, Func<DateTimeOffset> now, string? deviceId, int channel, Func<ISpeechRecognizer> recognizer)
+    public SpeechListener(IAudioCapture capture, Func<DateTimeOffset> now, string? deviceId, int channel, Func<ISpeechRecognizer> recognizer, string? language = null)
     {
-        this.recognizer = recognizer;
+        (this.recognizer, this.language) = (recognizer, language);
         line = new(capture, now, deviceId, channel, Take, () => { });
         Finished = Task.Run(Recognize);
     }
@@ -109,7 +111,7 @@ public sealed class SpeechListener : IDisposable
     {
         try
         {
-            using var stream = recognizer().Open();
+            using var stream = recognizer().Open(language);
             IsReady = true;
             var gain = new SpeechGain();
             var cutter = new LineCutter();

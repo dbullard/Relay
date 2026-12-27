@@ -127,7 +127,7 @@ public sealed class WirelessOverview
 {
     // Switching a mic off drops its signal at once, while the receiver takes this long to say that it's off.
     private static readonly TimeSpan RfFor = TimeSpan.FromSeconds(12);
-    private static readonly StringComparer Natural = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+    public static readonly StringComparer Natural = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
     private readonly Dictionary<(string, bool), DateTimeOffset> since = [];
 
     /// <summary>Every channel, sorted. The tile leaves out offline ones itself, since alerts still need them.</summary>

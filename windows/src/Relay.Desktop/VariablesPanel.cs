@@ -144,7 +144,7 @@ public sealed class VariablesPanel : UserControl
     {
         bool on = id == category;
         var row = Ui.Button(Ui.Split(Ui.Row(8, Ui.Icon(icons[id], 13, on ? Brushes.White : Ui.Secondary), Ui.Text(title, 13, 400, on ? Brushes.White : Ui.Primary)),
-            Ui.Text(count.ToString(CultureInfo.CurrentCulture), 11, 400, on ? Ui.White(0.8) : Ui.Secondary)), () => { category = id; Refresh(); }, null, 6, on ? Ui.Accent : null);
+            Ui.Text(count.ToString(CultureInfo.CurrentCulture), 11, 400, on ? Brushes.White : Ui.Secondary)), () => { category = id; Refresh(); }, null, 6, on ? Ui.Accent : null);
         (row.HorizontalAlignment, row.HorizontalContentAlignment, row.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(8, 6));
         AutomationProperties.SetName(row, title);
         AutomationProperties.SetItemStatus(row, on ? "Selected" : "");
@@ -191,7 +191,7 @@ public sealed class VariablesPanel : UserControl
             now.Text = value.Display.Length > 0 ? value.Display.ReplaceLineEndings(" ") : "—";
             string text = $"{(value.IsSuggested ? "Suggested" : "Custom")} • {groups.Source(value)} • {Status(value)}";
             if (caption.Text != text) caption.Text = text;
-            caption.Foreground = value.Status == ValueStatus.Live ? Ui.Secondary : NodeCard.Orange;
+            caption.Foreground = value.Status == ValueStatus.Live ? Ui.Secondary : Ui.Orange;
         }
         Update();
         live.Add(Update);
@@ -352,7 +352,7 @@ public sealed class VariablesPanel : UserControl
         var type = ValueType.Text;
         int channel = 1;
         var manual = new Draft();
-        var problem = Ui.Wrapped("", 11, NodeCard.Orange);
+        var problem = Ui.Wrapped("", 11, Ui.Orange);
         var holder = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         void Show()
         {

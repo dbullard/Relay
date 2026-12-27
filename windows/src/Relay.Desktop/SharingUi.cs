@@ -454,7 +454,7 @@ public sealed class SharingUi
                 : Ui.Prominent($"Wait for {host}", () => Done(() => waiting.Add(group.Id)))));
         buttons.Children.Add(Wide(Ui.Plain("Keep a Copy", () => Done(() => Sharing.Leave(group.Id)))));
         buttons.Children.Add(Wide(Ui.Plain("Remove", () => Done(() => Sharing.Remove(group.Id)), Ui.Red)));
-        return Panel(360, group.HostStopped ? "M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z M 9 9 h 6 v 6 h -6 Z" : Icons.Warning, group.HostStopped ? Ui.Red : Brushes.Orange,
+        return Panel(360, group.HostStopped ? "M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z M 9 9 h 6 v 6 h -6 Z" : Icons.Warning, group.HostStopped ? Ui.Red : Ui.Orange,
             group.HostStopped ? $"{host} stopped sharing “{tab.Name}”" : $"“{tab.Name}” lost its connection to {host}",
             group.HostStopped ? "The tab won’t get any more changes. Keep a copy or remove it." : $"Wait, and the tab updates again when {host} is back.", buttons);
     }
@@ -471,7 +471,7 @@ public sealed class SharingUi
                 await dialogs.Tell("Nothing Changed", $"{char.ToUpper(host[0])}{host[1..]} didn’t answer. Relay asks again when it does.");
             UpdateSoon();
         }
-        return Panel(400, SyncIcon, Brushes.Orange, $"“{conflict.TabName}” was edited on both computers",
+        return Panel(400, SyncIcon, Ui.Orange, $"“{conflict.TabName}” was edited on both computers",
             "They lost their connection for a while. Choose the version every computer should use. The other one is replaced.",
             Ui.Column(4, Ui.Split(Ui.Text("This computer’s version", 12.5), Ui.Text(When(conflict.EditedHereAt), 12.5)), Ui.Split(Ui.Text($"{host}’s version", 12.5), Ui.Text(When(conflict.HostEditedAt), 12.5))),
             Ui.Column(8, Wide(Ui.Plain($"Use {host}’s Version", () => Settle(true))), Wide(Ui.Plain("Keep This Computer’s Version", () => Settle(false))),

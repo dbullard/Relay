@@ -128,6 +128,10 @@ public sealed class PcoClient(HttpClient http, PcoAuth auth)
         return new[] { "name", "full_name", "display_name", "preferred_name" }.Select(k => me?.Text(k)).FirstOrDefault(n => n is not null);
     }
 
+    public async Task<IReadOnlyList<PcoPerson>> FindPeople(string name, CancellationToken stop = default) =>
+        (await Page($"{Root}/people/v2/people?per_page=10&where%5Bsearch_name%5D={Uri.EscapeDataString(name)}", stop).ConfigureAwait(false))
+            .Data.Select(PcoPerson.From).OfType<PcoPerson>().ToList();
+
     public async Task<IReadOnlyList<PcoServiceType>> ServiceTypes(CancellationToken stop = default)
     {
         var page = await All(Services + "/service_types", "order=name&include=service_type_folder,folder", stop).ConfigureAwait(false);

@@ -78,11 +78,11 @@ public sealed class AutomationView : Panel
         AutomationProperties.SetName(this, "Automation View");
         wires = new WireLayer(this) { IsHitTestVisible = false };
         (world.HorizontalAlignment, world.VerticalAlignment, world.RenderTransformOrigin) = (HorizontalAlignment.Left, VerticalAlignment.Top, RelativePoint.TopLeft);
-        empty = Ui.Glass(new Panel(), 14);
+        empty = OnBlack.Glass(new Panel(), 14);
         (empty.HorizontalAlignment, empty.VerticalAlignment, empty.IsVisible, empty.Padding) = (HorizontalAlignment.Center, VerticalAlignment.Center, false, new(20, 16));
         refusal = new Border
         {
-            IsVisible = false, IsHitTestVisible = false, Padding = new(14, 9), CornerRadius = new(17), Background = new SolidColorBrush(Colors.Black, 0.88), BorderBrush = Ui.Red,
+            IsVisible = false, IsHitTestVisible = false, Padding = new(14, 9), CornerRadius = new(17), Background = new SolidColorBrush(Colors.Black, 0.88), BorderBrush = OnBlack.Red,
             BorderThickness = new(1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 0, 76),
         };
         Children.AddRange([grid, wires, world, overlay, empty, refusal]);
@@ -301,14 +301,14 @@ public sealed class AutomationView : Panel
     {
         empty.IsVisible = isLinked || graph.Nodes.Count == 0;
         if (!empty.IsVisible || Session.Tab is not { } tab) return;
-        var first = Ui.Row(8, Ui.Icon(isLinked ? Icons.Lock : Icons.Copy, 14, Ui.Secondary), Ui.Text(isLinked ? $"“{tab.Name}” runs the automation of the computer it’s synced from."
+        var first = OnBlack.Row(8, OnBlack.Icon(isLinked ? Icons.Lock : Icons.Copy, 14, OnBlack.Secondary), OnBlack.Text(isLinked ? $"“{tab.Name}” runs the automation of the computer it’s synced from."
             : "This automation runs on every tab.", 13.5, 600));
         first.HorizontalAlignment = HorizontalAlignment.Center;
-        var column = Ui.Column(11, first);
+        var column = OnBlack.Column(11, first);
         if (!isLinked)
         {
-            column.Children.Add(Ui.Text("Add a trigger to get started: double-click the canvas or use Add Node.", 12.5, 400, Ui.Secondary));
-            var add = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Plus, 12, Brushes.White), Ui.Text("Add Node", 13, 600, Brushes.White)), () => addNode(null, Center), null, 7, Ui.Accent);
+            column.Children.Add(OnBlack.Text("Add a trigger to get started: double-click the canvas or use Add Node.", 12.5, 400, OnBlack.Secondary));
+            var add = OnBlack.Button(OnBlack.Row(6, OnBlack.Icon(Icons.Plus, 12, Brushes.White), OnBlack.Text("Add Node", 13, 600, Brushes.White)), () => addNode(null, Center), null, 7, OnBlack.Accent);
             (add.HorizontalAlignment, add.IsEnabled) = (HorizontalAlignment.Center, Session.CanEdit);
             column.Children.Add(add);
         }
@@ -465,7 +465,7 @@ public sealed class AutomationView : Panel
 
     private void Refuse(string why)
     {
-        refusal.Child = Ui.Row(8, Ui.Icon(Icons.Warning, 13, Ui.Red), Ui.Text($"Can’t link: {why}", 12.5, 600, Brushes.White));
+        refusal.Child = OnBlack.Row(8, OnBlack.Icon(Icons.Warning, 13, OnBlack.Red), OnBlack.Text($"Can’t link: {why}", 12.5, 600, Brushes.White));
         refusal.IsVisible = true;
         refusalTimer.Stop();
         refusalTimer.Start();
@@ -978,7 +978,7 @@ public sealed class AutomationView : Panel
             var rect = new Rect(box.Start, box.At).Normalize();
             var frame = new Border
             {
-                Width = rect.Width, Height = rect.Height, BorderBrush = Ui.Accent, BorderThickness = new(1), Background = new SolidColorBrush(Ui.AccentColor, 0.12), IsHitTestVisible = false,
+                Width = rect.Width, Height = rect.Height, BorderBrush = OnBlack.Accent, BorderThickness = new(1), Background = new SolidColorBrush(OnBlack.AccentColor, 0.12), IsHitTestVisible = false,
             };
             Canvas.SetLeft(frame, rect.X);
             Canvas.SetTop(frame, rect.Y);
@@ -989,8 +989,8 @@ public sealed class AutomationView : Panel
         {
             if (id != link) continue;
             var middle = ToScreen(OnCurve(Curve(from, to), 0.5));
-            var delete = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Trash, 12, Brushes.White), Ui.Text("Delete Link", 12, 600, Brushes.White)), () => DeleteLink(link), null, 13, Ui.Solid);
-            (delete.BorderBrush, delete.BorderThickness) = (Ui.White(0.25), new(1));
+            var delete = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.Trash, 12, Brushes.White), OnBlack.Text("Delete Link", 12, 600, Brushes.White)), () => DeleteLink(link), null, 13, OnBlack.Solid);
+            (delete.BorderBrush, delete.BorderThickness) = (OnBlack.White(0.25), new(1));
             delete.Measure(Avalonia.Size.Infinity);
             Canvas.SetLeft(delete, middle.X - delete.DesiredSize.Width / 2);
             Canvas.SetTop(delete, middle.Y - delete.DesiredSize.Height - 8);
@@ -1008,11 +1008,11 @@ public sealed class AutomationView : Panel
             foreach (var (id, isData, from, to) in view.DrawnLinks())
             {
                 bool chosen = id == view.selectedLink, over = id == view.hoveredLink;
-                var brush = chosen ? new SolidColorBrush(Ui.AccentColor, 0.95) : isData ? new SolidColorBrush(Data, over ? 0.9 : 0.65) : new SolidColorBrush(Colors.White, over ? 0.8 : 0.45);
+                var brush = chosen ? new SolidColorBrush(OnBlack.AccentColor, 0.95) : isData ? new SolidColorBrush(Data, over ? 0.9 : 0.65) : new SolidColorBrush(Colors.White, over ? 0.8 : 0.45);
                 Draw(context, new Pen(brush, chosen ? 3.5 : over ? 3 : 2, isData ? new DashStyle([3.5, 2.5], 0) : null), from, to);
             }
             if (view.drag is not { Kind: DragKind.Link, Moved: true } pull) return;
-            Draw(context, new Pen(Ui.Accent, 2.5), view.OutputPoint(pull.NodeId, pull.Port), view.ToBoard(pull.At));
+            Draw(context, new Pen(OnBlack.Accent, 2.5), view.OutputPoint(pull.NodeId, pull.Port), view.ToBoard(pull.At));
         }
 
         private void Draw(DrawingContext context, Pen pen, Point from, Point to)
@@ -1031,7 +1031,7 @@ public sealed class AutomationView : Panel
 
     private sealed class DotGrid : Control
     {
-        private static readonly IBrush Dot = Ui.White(0.16);
+        private static readonly IBrush Dot = OnBlack.White(0.16);
         private Point pan;
         private double zoom = 1;
         private bool isShown;

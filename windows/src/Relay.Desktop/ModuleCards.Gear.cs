@@ -231,9 +231,9 @@ internal sealed partial class ModuleCards
         if (device is not null)
         {
             string host = device.Endpoint.Host;
-            var (color, words) = !device.IsEnabled ? (Brushes.Gray, "Turned off in Settings › External Devices") : host.Length == 0 ? (Brushes.Orange, "No address set in Settings › External Devices")
+            var (color, words) = !device.IsEnabled ? (Brushes.Gray, "Turned off in Settings › External Devices") : host.Length == 0 ? (Ui.Orange, "No address set in Settings › External Devices")
                 : source is null ? (Brushes.Gray, $"Meters start when the module is on screen · {host}") : source.Failure is { } failure ? (Ui.Red, failure)
-                : source.Frame is null ? ((IBrush)Brushes.Gray, $"Connecting to {host}…") : (Brushes.LimeGreen, $"Meters live · {host}");
+                : source.Frame is null ? ((IBrush)Brushes.Gray, $"Connecting to {host}…") : (Ui.Lime, $"Meters live · {host}");
             var line = Ui.Wrapped(words, 11);
             picker.Insert(1, new DockPanel { Children = { ConsoleMetersView.Dot(color), line } });
             if (device.Kind == DeviceProfile.Klang) picker.Insert(2, Note("One meter per in-ear mix: the louder side of its output."));
@@ -348,7 +348,7 @@ internal sealed partial class ModuleCards
         var running = device is null ? null : Gear.Klang.Running.FirstOrDefault(k => k.Address == device.Endpoint.Host);
         int count = running?.MixCount is > 0 and { } known ? Math.Min(known, KlangCueSettings.MostMixes) : KlangCueSettings.MostMixes;
         var source = new List<Control?>(Source("Processor", [.. processors.Select(p => (p.Id, p.Name))], device?.Id, "Add a KLANG processor.", DevicesPage, id => edit.Set("deviceID", id)));
-        if (device is not null && Gear.KlangControl(device).Problem(device) is { } problem) source.Add(Ui.Wrapped(problem, 11, Brushes.Gold));
+        if (device is not null && Gear.KlangControl(device).Problem(device) is { } problem) source.Add(Ui.Wrapped(problem, 11, Ui.Gold));
         source.Add(Note("Plays a mix on the processor’s cue output, as KLANG:app’s Engineer Cue does. The processor doesn’t report its cue, so a cue set in KLANG:app doesn’t light here."));
 
         void SetMixes(IEnumerable<int> mixes) => edit.Set("mixes", new JsonArray([.. mixes.Order().Select(m => (JsonNode)m)]));

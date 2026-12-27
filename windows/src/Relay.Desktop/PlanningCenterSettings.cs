@@ -88,7 +88,7 @@ public sealed class PlanningCenterSettings : UserControl
 
     private static StackPanel StatusRow(bool on, string text)
     {
-        var dot = new Ellipse { Width = 10, Height = 10, Fill = on ? Brushes.LimeGreen : Ui.Red, VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Ellipse { Width = 10, Height = 10, Fill = on ? Ui.Lime : Ui.Red, VerticalAlignment = VerticalAlignment.Center };
         return Ui.Row(10, dot, Ui.Text(text, 13, 400, on ? Ui.Primary : Ui.Secondary));
     }
 
@@ -129,7 +129,7 @@ public sealed class PlanningCenterSettings : UserControl
             clientId,
             Ui.Column(4, Ui.Text("Redirect URI to register on your Planning Center app", 11, 400, Ui.Secondary), Ui.Row(8, uri, copy)),
             Ui.Row(12, Link("Open Planning Center applications", () => Open(Applications)), Link("Setup guide", () => Open(Guide))),
-            saved is not null ? Ui.Text(saved, 11, 400, Brushes.LimeGreen)
+            saved is not null ? Ui.Text(saved, 11, 400, Ui.Lime)
                 : Ui.Wrapped("Changes save when you press Return or leave a field. Clearing a field removes the saved value.", 11)));
 
         Content = SettingsPanel.Frame("Planning Center", help, body);

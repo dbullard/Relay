@@ -10,6 +10,9 @@ public sealed class AppSettings
     public static string Folder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Relay");
 
+    /// <summary>"light", "dark" or "system", as the Mac app names them.</summary>
+    public string Appearance { get; set; } = "system";
+
     public List<string> Recents { get; set; } = [];
     public string? StartupFile { get; set; }
     public bool SnapToGrid { get; set; }

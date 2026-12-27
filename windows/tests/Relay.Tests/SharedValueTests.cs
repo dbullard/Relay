@@ -276,5 +276,11 @@ public class SharedValueTests
         Assert.Equal(NodeRun.Failed, bench.Runtime.Status(set)!.Run);
         Assert.Equal("123", Value());
         Assert.Equal("Now 123, {nobody:1} and #hashtag", bench.Runtime.Sources.RenderTile("Now #{clock}, {nobody:1} and #hashtag", bench.Session.Board, bench.Clock));
+        // In a Text tile, a value looks the way its token did, wherever the token falls.
+        var rich = RichText.Read("");
+        rich.Replace(0, 0, "Now #{clock}", new JsonObject { ["NSUnderline"] = 1 });
+        rich.Replace(rich.Length, 0, " #{clock}!", []);
+        bench.Runtime.Sources.RenderTile(rich, bench.Session.Board, bench.Clock);
+        Assert.Equal([("Now 123", true), (" 123!", false)], rich.Parts.Select(p => (p.Text, MacFormat.IsUnderlined(p.Format))));
     }
 }

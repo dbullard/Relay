@@ -216,17 +216,17 @@ public sealed class WebpageView : DockPanel
         var s = module.Settings;
         url = WebPages.Address(s.Str("urlString"));
         kind = KindOf(module);
-        reason = Ui.Text("", 11.5);
+        reason = OnBlack.Text("", 11.5);
         (reason.TextWrapping, reason.MaxLines, reason.TextTrimming) = (TextWrapping.Wrap, 2, TextTrimming.CharacterEllipsis);
         loading = new Border
         {
-            Child = Ui.Text("Loading…", 11, 500), Padding = new(8, 4), Margin = new(8), CornerRadius = new(99), Background = Ui.Solid, IsVisible = false, IsHitTestVisible = false,
+            Child = OnBlack.Text("Loading…", 11, 500), Padding = new(8, 4), Margin = new(8), CornerRadius = new(99), Background = OnBlack.Solid, IsVisible = false, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
         };
-        var retry = Ui.Plain("Retry", Reload);
+        var retry = OnBlack.Plain("Retry", Reload);
         failed = new Border
         {
-            Child = Ui.Split(Ui.Row(8, Ui.Icon(Icons.Warning, 13, Brushes.Orange), reason), retry), Padding = new(10, 6), Margin = new(8), CornerRadius = new(8), Background = Ui.Solid,
+            Child = OnBlack.Split(OnBlack.Row(8, OnBlack.Icon(Icons.Warning, 13, Brushes.Orange), reason), retry), Padding = new(10, 6), Margin = new(8), CornerRadius = new(8), Background = OnBlack.Solid,
             IsVisible = false, VerticalAlignment = VerticalAlignment.Bottom,
         };
 
@@ -269,7 +269,7 @@ public sealed class WebpageView : DockPanel
             ShowGesture();
             bar = new Border
             {
-                Child = Ui.Split(Ui.Row(4, back, forward, Tool(Icons.Refresh, "Reload", Reload), holdGesture), browser), Padding = new(8, 5), Background = Ui.White(0.06),
+                Child = OnBlack.Split(OnBlack.Row(4, back, forward, Tool(Icons.Refresh, "Reload", Reload), holdGesture), browser), Padding = new(8, 5), Background = OnBlack.White(0.06),
             };
             SetDock(bar, Dock.Top);
             bar.SizeChanged += (_, e) => browser.IsVisible = e.NewSize.Width >= 170;
@@ -277,14 +277,14 @@ public sealed class WebpageView : DockPanel
         }
     }
 
-    private static Button Tool(string icon, string tip, Action action) => Ui.Glyph(icon, tip, action, Ui.Primary, 15);
+    private static Button Tool(string icon, string tip, Action action) => OnBlack.Glyph(icon, tip, action, OnBlack.Primary, 15);
 
     private bool TakesMouse => context.IsLive ? module.Settings.Bool("allowInteractionInLiveMode") ?? false : context.Web.Gestures.Contains(module.Id);
 
     private void ShowGesture()
     {
         bool on = context.Web.Gestures.Contains(module.Id);
-        var button = Ui.Button(Ui.Icon(Icons.Hand, 15, on ? Ui.Red : Ui.Primary), () =>
+        var button = OnBlack.Button(OnBlack.Icon(Icons.Hand, 15, on ? OnBlack.Red : OnBlack.Primary), () =>
         {
             if (!context.Web.Gestures.Remove(module.Id)) context.Web.Gestures.Add(module.Id);
             ShowGesture();

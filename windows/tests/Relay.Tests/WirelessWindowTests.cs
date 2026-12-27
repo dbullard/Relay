@@ -94,6 +94,41 @@ public sealed partial class WindowTests
     }
 
     [AvaloniaFact]
+    public async Task The_overview_keeps_a_history()
+    {
+        window.New(1920, 1080);
+        AddRack();
+        AddTile("List", 40, 40, 900, 460, Module(ModuleModel.CreateShureOverview(), "shureOverviewConfig", ("alertsEnabled", true)));
+        DrawTiles();
+        Click(Find<Button>("Wireless history"));
+        Assert.True(Shows("History is recorded while Live mode is on, for the last 12 hours.") && Shows("No readings yet"));
+        Assert.False(WithText("Export CSV…").IsEffectivelyEnabled);
+        Click(WithText("Done"));
+        Assert.False(Shows("No readings yet"));
+
+        Session.SetLive(true);
+        await Until(() => Shows("Pastor") && Shows("82%"));
+        for (int i = 0; i < 6; i++)
+        {
+            gear.Now += TimeSpan.FromSeconds(31);
+            int seen = window.Modules.Gear.History.Version;
+            await Until(() => window.Modules.Gear.History.Version > seen);
+        }
+        Click(Find<Button>("Wireless history"));
+        Assert.True(ShowsPart("Readings every 30 seconds") && ShowsPart("82% · "));
+        Snapshot("wireless-history");
+        Click(WithText("Events"));
+        await Until(() => Shows("Host: battery critical"));
+        Snapshot("wireless-history-events");
+        (string Name, string Text)? saved = null;
+        window.Modules.SaveText = (_, name, text) => { saved = (name, text); return Task.CompletedTask; };
+        Click(WithText("Export CSV…"));
+        Assert.StartsWith("Wireless history 20", saved!.Value.Name);
+        Assert.Contains("Critical alert,", saved.Value.Text);
+        Assert.Contains("Reading,", saved.Value.Text);
+    }
+
+    [AvaloniaFact]
     public async Task A_channels_gain_changes_only_once_that_is_allowed()
     {
         window.New(1920, 1080);

@@ -171,7 +171,7 @@ public sealed class AudioInputsPage : UserControl
             bool heard = reading is { IsLost: false };
             double peak = heard ? Math.Pow(10, reading!.RawPeak / 20) : 0;
             level.Width = track.Bounds.Width * Math.Clamp(peak, 0, 1);
-            level.Background = peak >= 0.3 ? Ui.Red : peak >= 0.18 ? Brushes.Gold : Brushes.LimeGreen;
+            level.Background = peak >= 0.3 ? Ui.Red : peak >= 0.18 ? Ui.Gold : Ui.Lime;
             words.Text = held?.Value.Failure ?? (reading is null ? "Listening…" : heard ? $"{reading.RawPeak.ToString("0.0", CultureInfo.InvariantCulture)} dBFS peak" : "No signal from this device.");
         };
         AutomationProperties.SetName(track, "Input Level");
@@ -216,7 +216,7 @@ public sealed class AudioInputsPage : UserControl
         };
         double typed = input.Calibration;
         var offset = Ui.Number("Offset dB", input.Calibration, -200, 200, v => typed = v, 70);
-        return Ui.Card($"Calibrate {input.Name}", Ui.Text("Calibration Progress", 13, 600), progress, percent, measured, c.Problem is { } problem ? Ui.Wrapped(problem, 11, Brushes.Orange) : null,
+        return Ui.Card($"Calibrate {input.Name}", Ui.Text("Calibration Progress", 13, 600), progress, percent, measured, c.Problem is { } problem ? Ui.Wrapped(problem, 11, Ui.Orange) : null,
             Ui.Setting("Set this value to:", Ui.Row(6, Ui.Number("Set this value to", c.Target, 0, 200, v => { c.Target = v; Apply(c); }, 70), Ui.Text("dB", 13, 400, Ui.Secondary))),
             Ui.Setting("Offset required is:", required), Ui.Setting("Current Offset", Ui.Text($"{Decibels(input.Calibration)} dB", 13, 400, Ui.Secondary)),
             Ui.Setting("Set it by hand", Ui.Row(8, offset, Ui.Plain("Set Offset", () => { c.Captured = null; Save(i => i.Calibration = typed); Refresh(); }))),
@@ -284,7 +284,7 @@ public sealed class AudioInputsPage : UserControl
         button.HorizontalAlignment = HorizontalAlignment.Left;
         int count = gear.Connections.AudioInputs.Count;
         return Ui.Card("SPL Logging", Ui.Text(log.ChosenFolder is null ? "Folder (default)" : "Folder", 12), path, pick,
-            log.Notice is { } notice ? Ui.Wrapped(notice, 11) : null, log.Failure is { } failure ? Ui.Wrapped(failure, 11, Brushes.Orange) : null, button,
+            log.Notice is { } notice ? Ui.Wrapped(notice, 11) : null, log.Failure is { } failure ? Ui.Wrapped(failure, 11, Ui.Orange) : null, button,
             log.IsLogging ? Ui.Wrapped($"Recording {count} input{(count == 1 ? "" : "s")}…", 11) : null);
     }
 }

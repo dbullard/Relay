@@ -14,7 +14,7 @@ public sealed partial class NodeForm
     /// <summary>A field with a # button beside it, which puts a variable where the cursor is.</summary>
     internal static Grid Token(TextBox box, ModuleContext context, bool replaces = false)
     {
-        var button = Ui.Glyph(NodeIcons.Hash, "Insert variable", () =>
+        var button = OnBlack.Glyph(NodeIcons.Hash, "Insert variable", () =>
         {
             int start = Math.Min(box.SelectionStart, box.SelectionEnd), end = Math.Max(box.SelectionStart, box.SelectionEnd);
             context.OpenVariables(value =>
@@ -43,7 +43,7 @@ public sealed partial class NodeForm
         bool isBoolean = Reading()?.Payload.AsBoolean is not null;
 
         TextBox token = null!;
-        token = Ui.Field("Value to watch", rule.Token, v =>
+        token = OnBlack.Field("Value to watch", rule.Token, v =>
         {
             // It watches one value, so another one takes the place of the first.
             if (Tokens().Matches(v) is { Count: > 1 } several && several.Select(m => m.Value).FirstOrDefault(m => m != (Now.Str("token") ?? "")) is { } other)
@@ -63,7 +63,7 @@ public sealed partial class NodeForm
             (string text, bool isProblem) = !now.HasValue ? ("Pick one with the # button, or type its name.", false) : reading is null ? ("Relay has no value by this name right now.", true)
                 : reading.Freshness == Relay.Core.SharedValues.Freshness.OutOfDate ? ($"Was: {reading.Payload.Display}. Relay isn’t getting this right now, so it won’t fire.", true)
                 : ($"Now: {(reading.Payload.Display.Length > 0 ? reading.Payload.Display : "empty")}", false);
-            (state.Text, state.Foreground) = (text, isProblem ? NodeCard.Orange : Ui.Secondary);
+            (state.Text, state.Foreground) = (text, isProblem ? NodeCard.Orange : OnBlack.Secondary);
         }
         var problem = Note("", NodeCard.Orange);
         void ShowProblem()
@@ -93,15 +93,15 @@ public sealed partial class NodeForm
         else if (rule.Rule != "changes") comparison = Text("comparison", "Value", rule.Rule is "above" or "below" ? "Number" : "Text or number");
         return Rows(Token(token, view.Modules, true), state,
             Wide("When it", Pick("When it", "rule", ValueRule.Rules, "changes")), comparison is null ? null : Wide("Value", comparison), problem,
-            Ui.Split(Ui.Text(rule.Rule == "changes" ? "Settles for (s)" : "Stays that way for (s)", 12), Number("Seconds to wait", "holdSeconds", 0, 86400, 0)),
-            Ui.Split(Ui.Text("Cooldown (s)", 12), Number("Cooldown", "cooldownSeconds", 0, 86400, 5)), free,
+            OnBlack.Split(OnBlack.Text(rule.Rule == "changes" ? "Settles for (s)" : "Stays that way for (s)", 12), Number("Seconds to wait", "holdSeconds", 0, 86400, 0)),
+            OnBlack.Split(OnBlack.Text("Cooldown (s)", 12), Number("Cooldown", "cooldownSeconds", 0, 86400, 5)), free,
             Note("Relay checks about once a second. It doesn’t fire for what the value already was when Live Mode started."), Fired("Fired"));
     }
 
     // Sources
 
     private TextBlock Preview(string none) => Live(() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now)
-        && Runtime.Sources.Texts(board, now, Runtime.Now()) is { Count: > 0 } texts ? string.Join('\n', texts.Take(12)) + (texts.Count > 12 ? $"\n+{texts.Count - 12} more" : "") : none, 12, Ui.Primary);
+        && Runtime.Sources.Texts(board, now, Runtime.Now()) is { Count: > 0 } texts ? string.Join('\n', texts.Take(12)) + (texts.Count > 12 ? $"\n+{texts.Count - 12} more" : "") : none, 12, OnBlack.Primary);
 
     private StackPanel RosterSource()
     {
@@ -182,12 +182,12 @@ public sealed partial class NodeForm
         void Choose() => view.Modules.OpenVariables(value => Follow(ValueTokens.For(value.Name)));
         if (settings.Str("sharedValueToken") is not { } token)
         {
-            var use = Ui.Plain("Use Universal Variable", Choose);
+            var use = OnBlack.Plain("Use Universal Variable", Choose);
             use.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
             ToolTip.SetTip(use, "Choose a live variable from the Variables window");
             return use;
         }
-        return Rows(Ui.Split(Ui.Wrapped($"Source: {token}", 11), Ui.Row(6, Ui.Plain("Change", Choose), Ui.Plain("Clear", () => Follow(null)))),
+        return Rows(OnBlack.Split(OnBlack.Wrapped($"Source: {token}", 11), OnBlack.Row(6, OnBlack.Plain("Change", Choose), OnBlack.Plain("Clear", () => Follow(null)))),
             Note("Manual value is overridden by the selected universal variable."));
     }
 }

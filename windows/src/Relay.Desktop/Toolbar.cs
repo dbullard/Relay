@@ -86,7 +86,7 @@ public sealed class Toolbar : UserControl
         Button Mode(string name, string tip, bool automation)
         {
             bool on = now.AutomationShown == automation;
-            var button = Ui.Button(Ui.Text(name, 12.5, on ? 600 : 500, on ? Brushes.White : null), () => actions.ShowAutomation(automation), tip, 17, on ? Ui.Selected : null);
+            var button = Ui.Button(Ui.Text(name, 12.5, on ? 600 : 500, null), () => actions.ShowAutomation(automation), tip, 17, on ? Ui.Selected : null);
             (button.Height, button.Padding, button.IsEnabled) = (34, new(13, 0), session.IsOpen);
             AutomationProperties.SetName(button, name);
             AutomationProperties.SetItemStatus(button, on ? "Selected" : "");

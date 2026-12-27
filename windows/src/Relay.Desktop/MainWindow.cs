@@ -8,6 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Relay.Core;
 using Relay.Core.Gear;
@@ -67,6 +68,7 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
         Modules.SaveText = SaveText;
+        Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
         Modules.SharedPicture = files.Copy;
@@ -82,6 +84,7 @@ public sealed class MainWindow : Window, IAutomationHost
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16), Working = sharing.Working };
         Modules.Redraw = canvas.RedrawAll;
+        Modules.People.Loaded = () => Modules.Redraw();
         files.Arrived += () => { Modules.PicturesVersion++; canvas.Refresh(); };
         sharing.Changed += SharingChanged;
         automation = new AutomationView(Modules.Automations, Modules, settings, AddNode) { IsVisible = false, Covered = canvas.Covered };
@@ -115,7 +118,7 @@ public sealed class MainWindow : Window, IAutomationHost
         revealHandle.PointerEntered += (_, _) => RevealToolbar();
         revealHandle.PointerPressed += (_, _) => RevealToolbar();
 
-        Content = new Panel { Children = { painter.Host, canvas, automation, automationControls, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
+        Content = new Panel { Children = { painter.Host, new ThemeVariantScope { RequestedThemeVariant = ThemeVariant.Dark, Child = new Panel { Children = { canvas, automation } } }, automationControls, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
 
         canvas.OpenInspector += () => ShowInspector(true);
         canvas.TileMenuRequested += () => TileMenu(canvas);
@@ -170,6 +173,7 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Command Palette…", Icons.Search, () => modal.ShowPalette(commands), Key_(Key.K)),
             new("Home", Icons.Home, ShowHome, Key_(Key.D0, shift), () => !Session.IsLive),
             new("New Dashboard", Icons.NewFile, NewFromSizes, Key_(Key.N), () => !Session.IsLive) { StartsGroup = true },
+            new("New from Setup Wizard…", Icons.Sparkles, ShowSetup, null, () => !Session.IsLive),
             new("Open…", Icons.Folder, OpenDialog, Key_(Key.O), () => !Session.IsLive),
             new("Save", Icons.Save, () => _ = Save(), Key_(Key.S), Open) { StartsGroup = true },
             new("Save As…", Icons.Save, () => _ = SaveAs(), Key_(Key.S, shift), Open),
@@ -530,7 +534,7 @@ public sealed class MainWindow : Window, IAutomationHost
     private IReadOnlyList<SettingsPage> SettingsPages(bool transcription) =>
     [
         new("General", SettingsPage.General, Icons.Gear, ["live mode", "automations", "when not live", "hold", "send", "photos", "person images", "avatars", "folder"],
-            () => new GeneralSettings(Modules.Automations, new PhotosFolderCard(settings, ChooseFolder, canvas.RedrawAll))),
+            () => new GeneralSettings(Modules.Automations, settings, new PhotosFolderCard(settings, ChooseFolder, canvas.RedrawAll))),
         new("Planning Center", SettingsPage.Connections, Icons.Calendar,
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
@@ -682,9 +686,9 @@ public sealed class MainWindow : Window, IAutomationHost
         if (!Session.IsOpen || Session.IsLive) return;
         Button Round(string icon, string tip, Action action, IBrush background)
         {
-            var button = Ui.Button(Ui.Icon(icon, 20, Brushes.White), action, tip, 26, background);
+            var button = OnBlack.Button(OnBlack.Icon(icon, 20, Brushes.White), action, tip, 26, background);
             (button.Width, button.Height, button.Padding, button.BorderBrush, button.BorderThickness, button.HorizontalAlignment) =
-                (52, 52, default, Ui.White(0.3), new(1.2), HorizontalAlignment.Right);
+                (52, 52, default, OnBlack.White(0.3), new(1.2), HorizontalAlignment.Right);
             return button;
         }
         if (automation.IsVisible)
@@ -698,14 +702,14 @@ public sealed class MainWindow : Window, IAutomationHost
         {
             Button MenuRow(string icon, string text, Action action, bool primary = false)
             {
-                var tile = new Border { Width = 28, Height = 28, CornerRadius = new(8), Background = Ui.White(primary ? 0.2 : 0.1), Child = Ui.Icon(icon, 14, Brushes.White) };
-                var row = Ui.Button(Ui.Row(10, tile, Ui.Text(text, 13, 600, Brushes.White)), action, null, 10, primary ? Ui.Accent : null);
+                var tile = new Border { Width = 28, Height = 28, CornerRadius = new(8), Background = OnBlack.White(primary ? 0.2 : 0.1), Child = OnBlack.Icon(icon, 14, Brushes.White) };
+                var row = OnBlack.Button(OnBlack.Row(10, tile, OnBlack.Text(text, 13, 600, Brushes.White)), action, null, 10, primary ? OnBlack.Accent : null);
                 (row.HorizontalAlignment, row.HorizontalContentAlignment, row.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left, new(8, 6));
                 return row;
             }
-            var panel = Ui.Glass(new Border
+            var panel = OnBlack.Glass(new Border
             {
-                Padding = new(8), Child = Ui.Column(4, MenuRow(Icons.Grid, "Add Tile", AddTile, true), Ui.Divider(),
+                Padding = new(8), Child = OnBlack.Column(4, MenuRow(Icons.Grid, "Add Tile", AddTile, true), OnBlack.Divider(),
                     MenuRow(Icons.GuideV, "Vertical Guide", () => AddGuide(true)), MenuRow(Icons.GuideH, "Horizontal Guide", () => AddGuide(false))),
             }, 16);
             panel.Width = 240;
@@ -714,14 +718,14 @@ public sealed class MainWindow : Window, IAutomationHost
         if (Session.SelectedTile is not null && Session.CanEdit && !addMenuOpen)
             corner.Children.Add(Round(Icons.Trash, "Delete selected tiles", Session.DeleteSelectedTiles, new SolidColorBrush(Color.FromRgb(0xC7, 0x29, 0x29))));
 
-        var bottom = Ui.Row(10);
+        var bottom = OnBlack.Row(10);
         bottom.HorizontalAlignment = HorizontalAlignment.Right;
         int hidden = Session.Tab!.Tiles.Count(t => t.IsHidden);
         if (hidden > 0)
         {
-            var show = Ui.Button(Ui.Row(6, Ui.Icon(Icons.EyeOff, 12, Brushes.White), Ui.Text($"{hidden} {(hidden == 1 ? "Tile" : "Tiles")} Hidden", 11.5, 600, Brushes.White)),
-                Session.ShowAllTiles, "Show hidden tiles", 12, Ui.Panel);
-            (show.BorderBrush, show.BorderThickness) = (Ui.Hairline, new(1));
+            var show = OnBlack.Button(OnBlack.Row(6, OnBlack.Icon(Icons.EyeOff, 12, Brushes.White), OnBlack.Text($"{hidden} {(hidden == 1 ? "Tile" : "Tiles")} Hidden", 11.5, 600, Brushes.White)),
+                Session.ShowAllTiles, "Show hidden tiles", 12, OnBlack.Panel);
+            (show.BorderBrush, show.BorderThickness) = (OnBlack.Hairline, new(1));
             bottom.Children.Add(show);
         }
         var add = Round(addMenuOpen ? Icons.Close : Icons.Plus, addMenuOpen ? "Close add menu" : "Open add menu", () =>
@@ -822,7 +826,7 @@ public sealed class MainWindow : Window, IAutomationHost
             modal.Dismiss();
         }
         modal.Show(new HomeView(settings, new(
-            (w, h) => New(w, h), NewFromSizes, OpenDialog, path => OpenFile(path), Close, canClose ? Hide : null, DisplaySize)) { Focusable = true },
+            (w, h) => New(w, h), NewFromSizes, ShowSetup, OpenDialog, path => OpenFile(path), Close, canClose ? Hide : null, DisplaySize)) { Focusable = true },
             canClose ? () => IsHomeShown = false : null);
     }
 
@@ -830,6 +834,43 @@ public sealed class MainWindow : Window, IAutomationHost
     private void HomeIfEmpty()
     {
         if (!Session.IsOpen) ShowHome();
+    }
+
+    /// <summary>Opens the Setup Wizard, which makes a dashboard from what it helps connect.</summary>
+    public void ShowSetup()
+    {
+        IsHomeShown = false;
+        SetupWizard wizard = null!;
+        bool isAsking = false;
+        void Show() => modal.Show(wizard, () => { if (!isAsking) HomeIfEmpty(); });
+        // A question takes the wizard's place. It comes back as it was once that's answered.
+        async Task<T> Ask<T>(Func<Task<T>> question)
+        {
+            isAsking = true;
+            try { return await question(); }
+            finally { isAsking = false; }
+        }
+        wizard = new(Modules.Gear, midi, Modules.Planning, Modules.Online, new(
+            name => name == ModuleCards.AudioPage ? new AudioInputsPage(Modules.Gear, ChooseFolder, async (title, message, confirm) =>
+            {
+                bool yes = await Ask(() => Modules.Confirm(title, message, confirm));
+                Show();
+                return yes;
+            }) : SettingsPages(false).First(p => p.Name == name).Create(),
+            DisplaySize,
+            async (plan, name) =>
+            {
+                if (!await Ask(() => MayDiscard("creating a new one")))
+                {
+                    Show();
+                    return;
+                }
+                Modules.Clear();
+                Session.Open(plan.Create(name), null);
+                Shown();
+            },
+            () => { modal.Close(); HomeIfEmpty(); }));
+        Show();
     }
 
     private async void NewFromSizes()
@@ -924,7 +965,8 @@ public sealed class MainWindow : Window, IAutomationHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
-        if (closing || !Session.HasUnsavedChanges) return;
+        // Nobody is there to answer about the iPad when the PC itself shuts down.
+        if (closing || (!Session.HasUnsavedChanges && (Modules.Gear.Sharing.Sharing.Count == 0 || e.CloseReason == WindowCloseReason.OSShutdown))) return;
         e.Cancel = true;
         ConfirmClose();
     }
@@ -938,11 +980,13 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Automations.Dispose();
         Modules.Meters.Clear();
         Modules.Gear.SplLogging.Dispose();
+        Modules.Gear.Sharing.Dispose();
     }
 
     private async void ConfirmClose()
     {
         if (!await MayDiscard("quitting Relay")) return;
+        if (DigicoRelay.QuitWarning(Modules.Gear.Sharing.Sharing) is var (title, message) && await modal.Ask(title, message, ["Quit Anyway"], danger: true) is null) return;
         closing = true;
         Close();
     }
@@ -969,7 +1013,7 @@ public sealed class MainWindow : Window, IAutomationHost
 
     private async Task<string?> ChooseImage()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose Image", FileTypeFilter = [FilePickerFileTypes.ImageAll] });
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose Image", FileTypeFilter = [new("Pictures") { Patterns = Pictures.Patterns }] });
         return files.FirstOrDefault()?.TryGetLocalPath();
     }
 }
