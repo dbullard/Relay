@@ -207,7 +207,7 @@ internal sealed partial class ModuleCards
         }
         async void Choose()
         {
-            if (await context.ChooseFile("Choose Document", "PDF document", ["*.pdf"]) is not { } source) return;
+            if (await context.ChooseFile("Choose Document", "Documents", ["*.pdf", "*.docx", "*.docm", "*.doc"]) is not { } source) return;
             Documents.Imported got;
             try { got = await Task.Run(() => Documents.Import(source)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -246,7 +246,7 @@ internal sealed partial class ModuleCards
             Ui.Card("Document", Ui.Row(8, Ui.Icon(Icons.Document, 14, Ui.Secondary), label), buttons,
                 count > 1 && Documents.Find(s) is not null ? Ui.Setting("Page", Ui.Choice("Page", [.. Enumerable.Range(0, count).Select(i => (i, $"Page {i + 1}"))],
                     Math.Clamp(s.Int("selectedPageIndex") ?? 0, 0, count - 1), ShowPage)) : null,
-                Note("Shows one page of a PDF. Save a Word document as a PDF first.")),
+                Note("Shows one page of a PDF or Word document. A Word document’s lines and pages can end in other places than in Word; save it as a PDF to keep them exact.")),
         ];
     }
 }

@@ -10,10 +10,20 @@ namespace Relay.Desktop;
 /// <summary>Photos in the Person Images Folder, matched to people by name.</summary>
 public sealed class PeoplePhotos(AppSettings settings)
 {
-    private static readonly string[] Types = [".png", ".jpg", ".jpeg"];
+    private static readonly string[] Types = [".png", ".jpg", ".jpeg", ".heic", ".heif"];
     private readonly Dictionary<string, (DateTime Written, Bitmap? Photo)> loaded = [];
     private Dictionary<string, string> files = [];
     private (string? Folder, DateTime Written) listed;
+
+    /// <summary>Called when a photo that takes a while to open is ready, so tiles are drawn again with it.</summary>
+    public Action Loaded { get; set; } = () => { };
+
+    private async void Open(string path, DateTime written)
+    {
+        if (await Task.Run(() => Pictures.Open(path, 512)) is not { } photo || !loaded.TryGetValue(path, out var known) || known.Written != written) return;
+        loaded[path] = (written, photo);
+        Loaded();
+    }
 
     public Bitmap? Find(string name, string? id = null)
     {
@@ -33,6 +43,12 @@ public sealed class PeoplePhotos(AppSettings settings)
             if (path is null) return null;
             var changed = File.GetLastWriteTimeUtc(path);
             if (loaded.TryGetValue(path, out var known) && known.Written == changed) return known.Photo;
+            if (Pictures.IsHeic(path))
+            {
+                loaded[path] = (changed, null);
+                Open(path, changed);
+                return null;
+            }
             Bitmap? photo = null;
             try
             {

@@ -345,10 +345,10 @@ public sealed class Inspector : UserControl
         {
             if (await chooseImage() is not { } source) return;
             string saved;
-            try { saved = ImageImport.Import(source); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            try { saved = await ImageImport.Import(source); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                (label.Text, label.Foreground) = ("That image couldn't be opened.", Ui.Red);
+                (label.Text, label.Foreground, label.TextWrapping) = (e.Message, Ui.Red, TextWrapping.Wrap);
                 return;
             }
             session.Edit("Choose Image", () =>
@@ -657,21 +657,15 @@ public static class ImageImport
 {
     public const int MaxEdge = 1600;
 
-    public static string Import(string source, string? folder = null)
+    /// <exception cref="IOException">It isn't a picture Relay can open. The message says why.</exception>
+    public static async Task<string> Import(string source, string? folder = null)
     {
         folder ??= Path.Combine(AppSettings.Folder, "Images");
-        using var stream = File.OpenRead(source);
-        using var full = new Bitmap(stream);
+        using var picture = await Pictures.Open(source, MaxEdge)
+            ?? throw new IOException(Pictures.IsHeic(source) ? Pictures.NeedsHevc : "That picture can’t be opened.");
         Directory.CreateDirectory(folder);
         string target = Path.Combine(folder, $"{Json.NewId()}.png");
-        var size = full.PixelSize;
-        double scale = Math.Min(1, (double)MaxEdge / Math.Max(size.Width, size.Height));
-        if (scale < 1)
-        {
-            using var small = full.CreateScaledBitmap(new((int)(size.Width * scale), (int)(size.Height * scale)));
-            small.Save(target, new PngBitmapEncoderOptions());
-        }
-        else full.Save(target, new PngBitmapEncoderOptions());
+        picture.Save(target, new PngBitmapEncoderOptions());
         return target;
     }
 }

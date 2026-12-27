@@ -80,6 +80,7 @@ public sealed class MainWindow : Window, IAutomationHost
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16), Working = sharing.Working };
         Modules.Redraw = canvas.RedrawAll;
+        Modules.People.Loaded = () => Modules.Redraw();
         files.Arrived += () => { Modules.PicturesVersion++; canvas.Refresh(); };
         sharing.Changed += SharingChanged;
         automation = new AutomationView(Modules.Automations, Modules, settings, AddNode) { IsVisible = false, Covered = canvas.Covered };
@@ -956,7 +957,7 @@ public sealed class MainWindow : Window, IAutomationHost
 
     private async Task<string?> ChooseImage()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose Image", FileTypeFilter = [FilePickerFileTypes.ImageAll] });
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose Image", FileTypeFilter = [new("Pictures") { Patterns = Pictures.Patterns }] });
         return files.FirstOrDefault()?.TryGetLocalPath();
     }
 }
