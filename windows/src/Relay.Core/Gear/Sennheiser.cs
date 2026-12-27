@@ -1,3 +1,5 @@
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -253,6 +255,44 @@ public sealed class SennheiserReceiver : IDisposable
 public static class PinnedWeb
 {
     public static string Fingerprint(X509Certificate2 certificate) => string.Join(':', SHA256.HashData(certificate.RawData).Select(b => b.ToString("X2")));
+
+    private static string Plain(string? fingerprint) => (fingerprint ?? "").Replace(":", "").Trim().ToUpperInvariant();
+
+    internal static async Task<(Stream Stream, string Fingerprint)> Open(Endpoint endpoint, string? trusted, CancellationToken stop)
+    {
+        string seen = "";
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limited.CancelAfter(TimeSpan.FromSeconds(4));
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        SslStream? stream = null;
+        try
+        {
+            await socket.ConnectAsync(endpoint.Host, endpoint.Port, limited.Token);
+            stream = new(new NetworkStream(socket, true));
+            await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = endpoint.Host,
+                RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                {
+                    if (certificate is null) return false;
+                    using var full = new X509Certificate2(certificate);
+                    seen = Plain(Fingerprint(full));
+                    return Plain(trusted) is not { Length: > 0 } pinned || pinned == seen;
+                },
+            }, limited.Token);
+            return (stream, seen);
+        }
+        catch (Exception e) when (e is SocketException or IOException or AuthenticationException or OperationCanceledException && !stop.IsCancellationRequested)
+        {
+            if (stream is not null) await stream.DisposeAsync();
+            socket.Dispose();
+            throw new GearException(e switch
+            {
+                AuthenticationException when seen.Length > 0 && Plain(trusted).Length > 0 && Plain(trusted) != seen => "Its certificate isn't the one Relay trusted before.",
+                OperationCanceledException => "The request timed out.", _ => GearNetwork.Reason(e),
+            });
+        }
+    }
 
     /// <summary>The answer, or only the fingerprint shown when it isn't the trusted one. The password isn't sent in that case.</summary>
     internal static async Task<(JsonNode? Answer, string? Untrusted)> Get(Endpoint endpoint, string path, string password, string? trusted, CancellationToken stop)
