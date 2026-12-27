@@ -667,7 +667,9 @@ public sealed class DashboardCanvas : Panel
             sections.Children.Add(row);
         }
         flyout.Content = sections;
-        (bar.Child, bar.Padding, bar.IsHitTestVisible) = (Ui.Row(6, size, Ui.Divider(true), button), new(10, 2), true);
+        // The canvas is always dark, and what the button opens would take that from it.
+        var look = new ThemeVariantScope { RequestedThemeVariant = Application.Current!.ActualThemeVariant, Child = button };
+        (bar.Child, bar.Padding, bar.IsHitTestVisible) = (Ui.Row(6, size, Ui.Divider(true), look), new(10, 2), true);
         bar.PointerPressed += (_, e) => e.Handled = true;
     }
 

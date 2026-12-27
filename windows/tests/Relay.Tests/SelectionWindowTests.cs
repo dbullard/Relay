@@ -264,6 +264,7 @@ public sealed partial class WindowTests
         Click(Middle(View("A")));
         Click(Find<Button>("Size"));
         Snapshot("size-picker");
+        Assert.Equal(Application.Current!.ActualThemeVariant, window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Quarters").ActualThemeVariant);
         Click(Find<Button>("Center Third"));
         Assert.Equal((640, 0, 640, 1080), (Tile("A").X, Tile("A").Y, Tile("A").Width, Tile("A").Height));
         Press(Key.Z, RawInputModifiers.Control);
