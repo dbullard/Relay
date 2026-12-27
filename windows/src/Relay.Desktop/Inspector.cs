@@ -166,7 +166,7 @@ public sealed class Inspector : UserControl
             "person" => PersonCards(module),
             "image" => ImageCards(module),
             "separator" => SeparatorCards(module),
-            "pcoRundown" => planningCards.Rundown(module),
+            "pcoRundown" => planningCards.Rundown(module, moreCards.PhotosNote),
             "pcoLive" => planningCards.Live(module),
             "proPresenter" => moreCards.ProPresenter(module),
             "resolume" => moreCards.Resolume(module),

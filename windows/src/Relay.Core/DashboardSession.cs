@@ -253,6 +253,23 @@ public sealed class DashboardSession
         return stored;
     }
 
+    /// <summary>
+    /// Keeps the operator's own note on a rundown item, written in Live Mode. Undoing an earlier edit doesn't
+    /// take it away.
+    /// </summary>
+    public void StoreNote(string tabId, string plan, string item, string text, DateTimeOffset now)
+    {
+        if (File?.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is not { } shown || !CanChange(shown)) return;
+        if ((shown.Json.Obj("pcoItemNotes")?.Obj("notesByPlanID")?.Obj(plan)?.Str(item) ?? "") == text.Trim()) return;
+        foreach (var file in undo.Concat(redo).Select(s => s.File).Prepend(File))
+            if (file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is { } tab) RundownRow.SetMyNote(tab.Json, plan, item, text, now);
+        savedState = -1;
+        Changed?.Invoke(SessionChange.Content);
+    }
+
+    /// <summary>Whether someone here may change this tab's own content.</summary>
+    public bool Allows(TabModel tab) => CanChange(tab);
+
     // Automation
 
     /// <summary>The board Automation View shows for the tab in view. Null for another computer’s tab that is only watched.</summary>
