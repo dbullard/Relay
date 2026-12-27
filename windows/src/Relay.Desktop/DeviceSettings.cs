@@ -8,10 +8,11 @@ using Relay.Core.Gear;
 namespace Relay.Desktop;
 
 /// <summary>Settings › External Devices: the mixers and wireless receivers on this computer's list.</summary>
-public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfile>(gear)
+public sealed class DeviceSettingsPage(Gear gear, Batteries batteries) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
     private string? password;
+    private BatteryNamesCard? card;
 
     protected override string Kind => "devices";
     protected override string Title => "External Devices";
@@ -64,6 +65,21 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
             case DeviceProfile.Console when Gear.HoldMeters(item) is { } held:
                 using (held.Lease) await Answer(() => held.Source.Frame is not null, () => held.Source.Failure);
                 return;
+            case DeviceProfile.Console when ConsoleNames.CanRead(item):
+                bool heard = false;
+                using (var stop = new CancellationTokenSource())
+                {
+                    _ = ConsoleNames.Read(item, Gear.Network, (_, _) =>
+                    {
+                        heard = true;
+                        stop.Cancel();
+                    }, stop.Token);
+                    try { await Answer(() => heard, () => null); }
+                    finally { stop.Cancel(); }
+                }
+                return;
+            case DeviceProfile.Console when item.NameLimit() is not null:
+                throw new GearException("Relay only sends to this one, so it can't tell whether it's there.");
             default:
                 throw new GearException(item.Model is null ? "Pick its model so Relay knows how to read it." : "Relay for Windows can't read this one yet. It's kept for Relay for Mac.");
         }
@@ -122,8 +138,8 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
         };
         if (item.Models.Count > 0)
         {
-            // Consoles Relay can't read here are only offered when a Mac saved one.
-            var models = item.Models.Where(m => m.Id == item.ModelId || item.Kind != DeviceProfile.Console || ConsoleMetersSettings.Models.Contains(m.Id))
+            // Consoles Relay can't read or name here are only offered when a Mac saved one.
+            var models = item.Models.Where(m => m.Id == item.ModelId || item.Kind != DeviceProfile.Console || ConsoleMetersSettings.Models.Contains(m.Id) || BatteryNameDevices.CanRename(m.Id))
                 .Select(m => (m.Id, m.IsPreview ? $"{m.Name} · Preview" : m.Name)).ToList();
             fields.Add(Ui.Setting("Model", Ui.Choice("Model", models, item.ModelId ?? "", id => Change(() =>
             {
@@ -204,8 +220,20 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
         yield return Note("Play any mix on the processor’s cue output. Musicians’ mixes don’t change.");
     }
 
+    /// <summary>One card for as long as the console is open here, so drawing the fields again doesn't lose its Undo.</summary>
+    protected override Control? Beside(DeviceProfile item)
+    {
+        if (Gear.Connections.Device(item.Id)?.NameLimit() is null) return null;
+        if (card?.ConsoleId != item.Id) card = new(item.Id, Gear, batteries);
+        (card.Parent as Panel)?.Children.Remove(card);
+        return card;
+    }
+
     protected override void Saved(DeviceProfile item)
     {
+        // The card saves by itself, so the copy being edited has these as they were.
+        if (Gear.Connections.Device(item.Id)?.Json.Obj("batteryNames") is { } names) item.Json["batteryNames"] = names.DeepClone();
+        if (Gear.Connections.Device(item.Id)?.Json.Str("consoleTLSCertificateSHA256") is { } certificate) item.Json["consoleTLSCertificateSHA256"] = certificate;
         untrusted.Remove(item.Id);
         if (password is not null && item.Kind == DeviceProfile.Sennheiser) Gear.Connections.SetSecret(item.Id, password);
     }

@@ -60,6 +60,11 @@ public class SharingContractTests
         pc.Session.RenameTab("Stage");
         string shareId = pc.Session.Tab!.Id, tile = pc.Session.SelectedTile!.Id;
         pc.Sharing.Share(0);
+        pc.Link.Variables.Here = () => [new(new("6F0B0C0E-0000-4000-8000-000000000001", "song", LinkedVariable.Text("Doxology"), "live", 788_000_000.5, "manual"))];
+        var rig = new BatteryNamesTests.Rig(pc.Id);
+        rig.Set(rig.Pair(5, 2, "Wes", byName: true), rig.Pair(6, 3, "Amy"));
+        rig.Names.Edit(rig.Desk, s => s.Without(s.Mappings[1].Id) with { Length = 10 });
+        pc.Link.Batteries = rig.Names;
         string group = SharedTab.Group(pc.Shared!)!;
         pc.Link.ShowSelection(group, tile);
 
@@ -105,6 +110,8 @@ public class SharingContractTests
             ["sharedTabs"] = await Get("/sharedTabs"),
             ["sharedTab"] = await Get($"/sharedTab/{shareId}"),
             ["sharedTabBundle"] = await Get($"/sharedTabBundle/{shareId}"),
+            ["linkedVariables"] = await Get("/linkedVariables/v1"),
+            ["batteryNames"] = await Get("/batteryNames/v1"),
             ["automation"] = await Automation(network),
         };
         if (Environment.GetEnvironmentVariable("RELAY_UPDATE_FIXTURES") == "1")

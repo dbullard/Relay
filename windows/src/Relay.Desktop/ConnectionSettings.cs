@@ -49,6 +49,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected abstract Task Test(T item);
     protected virtual Control? More => null;
 
+    /// <summary>What goes under the fields of one that's already saved, and takes effect at once.</summary>
+    protected virtual Control? Beside(T item) => null;
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -148,7 +151,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         Allow();
         var left = Ui.Row(8, Ui.Plain("Cancel", () => { editing = null; Refresh(); }));
         if (!isNew) left.Children.Add(Ui.Plain("Delete", () => { editing = null; Gear.Connections.Remove(Kind, item.Id); }, Ui.Red));
-        return Ui.Column(16, fields, Ui.Split(left, save));
+        var page = Ui.Column(16, fields, Ui.Split(left, save));
+        if (!isNew && Beside(item) is { } beside) page.Children.Insert(1, beside);
+        return page;
     }
 
     protected static Grid Wide(string label, Control field)

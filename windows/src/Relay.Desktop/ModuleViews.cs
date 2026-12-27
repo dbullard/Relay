@@ -25,6 +25,9 @@ public sealed class ModuleContext
     /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
     public Gear Gear { get; set; } = null!;
 
+    /// <summary>Battery levels in console channel names. The window sets it.</summary>
+    public Batteries Batteries { get; set; } = null!;
+
     /// <summary>Spotify, Apple Music and YouTube. The window sets it before anything is drawn.</summary>
     public Online Online { get; set; } = null!;
 

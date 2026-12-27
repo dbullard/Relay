@@ -61,6 +61,7 @@ public sealed class LinkedComputersSettings : UserControl
     private (string Text, IBrush Color) Status(string id)
     {
         var good = Brushes.LimeGreen;
+        string? batteries = Link.Batteries?.WhyNotSharing(id);
         return Link.Health(id) switch
         {
             LinkHealth.NotOnNetwork => ("Not on the network or sharing is off", Ui.Tertiary),
@@ -68,7 +69,8 @@ public sealed class LinkedComputersSettings : UserControl
             LinkHealth.Older => ("Runs an older Relay. Tabs work; update it to share variables and battery names.", Brushes.Orange),
             LinkHealth.NotAnswering => ("Not answering", Brushes.Orange),
             LinkHealth.Checking => ("Checking…", Ui.Tertiary),
-            _ => (string.Join(" · ", new[] { "Connected", Link.SharesVariables(id) && Link.SharesVariablesHere(id) ? null : "variables off", SharingWording.TabCounts(Link.SharedBy(id).Count, Link.OfferedBy(id).Count) }.OfType<string>()), good),
+            _ => (string.Join(" · ", new[] { "Connected", !Link.SharesVariables(id) || !Link.SharesVariablesHere(id) ? "variables off" : batteries is null ? "sharing everything" : null,
+                batteries is null ? null : $"battery names: {batteries}", SharingWording.TabCounts(Link.SharedBy(id).Count, Link.OfferedBy(id).Count) }.OfType<string>()), good),
         };
     }
 

@@ -51,6 +51,22 @@ public abstract class ConsoleMeterSource(Endpoint endpoint, int localPort, GearN
     public virtual TimeSpan StaleAfter => TimeSpan.FromSeconds(1.5);
     public IReadOnlyDictionary<int, string> Names => names;
 
+    /// <summary>The console said what a channel is called, whether or not that changed.</summary>
+    public event Action<int, string>? NameRead;
+
+    /// <summary>Something needs every input's name, not only those of the channels on screen.</summary>
+    protected bool ReadsAllNames => nameReaders.Count > 0;
+    private readonly HashSet<object> nameReaders = [];
+
+    public void WantNames(object reader, bool wants)
+    {
+        if (!(wants ? nameReaders.Add(reader) : nameReaders.Remove(reader))) return;
+        if (wants) done.Remove("names");
+        AllNamesWanted();
+    }
+
+    protected virtual void AllNamesWanted() { }
+
     /// <summary>The channels on screen, in order.</summary>
     protected IReadOnlyList<int> Channels { get; private set; } = [];
     protected bool ReadsDynamics { get; private set; }
@@ -107,6 +123,7 @@ public abstract class ConsoleMeterSource(Endpoint endpoint, int localPort, GearN
     {
         if (name.Trim() is { Length: > 0 } heard) names[channel] = heard;
         else names.Remove(channel);
+        NameRead?.Invoke(channel, name);
     }
 
     private async Task Run()
@@ -340,6 +357,10 @@ internal sealed class DigicoMeters(Endpoint endpoint, int replyPort, GearNetwork
     protected override int Most => 256;
     protected override byte[] Goodbye => Clear;
 
+    /// <summary>The next input to ask the name of, when all are wanted. Asked a few at a time, so the console keeps up.</summary>
+    private int nextName = 1;
+    protected override void AllNamesWanted() => nextName = 1;
+
     /// <summary>The console says something about twice a second even in silence.</summary>
     public override TimeSpan StaleAfter => TimeSpan.FromSeconds(3);
 
@@ -364,6 +385,7 @@ internal sealed class DigicoMeters(Endpoint endpoint, int replyPort, GearNetwork
                 }]).ToBytes();
         if (Every("names", NameSeconds))
             foreach (int channel in Channels) yield return Query(channel, "Channel_Input/name");
+        for (int i = 0; ReadsAllNames && i < 8 && nextName <= Most; i++) yield return Query(nextName++, "Channel_Input/name");
         if (!ReadsDynamics || !Every("switches", 5)) yield break;
         // The console says when one changes. Asking for all of them again covers a lost message.
         bool all = Every("all switches", 30);

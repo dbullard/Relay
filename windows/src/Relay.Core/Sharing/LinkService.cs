@@ -86,6 +86,7 @@ public sealed class LinkService : IDisposable
         public DateTimeOffset LastSeen, HealthAt, AnsweredAt;
         public bool? TakesTriggers;
         public bool SharesVariables = true;
+        public DateTimeOffset BatteriesAt;
         public Dictionary<string, HashSet<string>> AutomatedButtons = [];
         public bool IsPolling, HasAnswered;
         public LinkHealth Health = LinkHealth.Checking;
@@ -156,6 +157,9 @@ public sealed class LinkService : IDisposable
 
     /// <summary>Variables from linked computers, and the ones they get.</summary>
     public LinkedVariables Variables { get; } = new();
+
+    /// <summary>Battery levels in console channel names, whose setup linked computers share. Null when there's none to share.</summary>
+    public Gear.BatteryNames? Batteries { get; set; }
 
     public string DeviceId => store.DeviceId;
     public string DeviceName => store.DeviceName;
@@ -309,6 +313,7 @@ public sealed class LinkService : IDisposable
             foreach (var contact in contacts.Values.ToList()) _ = Ask(contact, token);
             CheckHosts();
             Variables.Keep(false, contacts.ContainsKey);
+            Batteries?.KeepComputers(id => contacts.ContainsKey(id) && IsLinked(id));
             Variables.Keep(true, id => groups.TryGetValue(id, out var g) && g.HostIsVisible);
             Ticked?.Invoke();
             if (asking.Values.Any(a => a.Status == "pending" && Now - a.At > PendingLimit)) PruneRequests();
@@ -384,6 +389,7 @@ public sealed class LinkService : IDisposable
                 }
             }
             if (linked) await AskVariables(contact, token);
+            if (linked) await AskBatteries(contact, token);
             if (changed) Changed?.Invoke();
         }
         finally { contact.IsPolling = false; }
@@ -403,6 +409,24 @@ public sealed class LinkService : IDisposable
         {
             var (status, body) = await Send(contact.Peer, "GET", $"/syncedVariables/v1?groupID={Uri.EscapeDataString(group.Id)}", token: token);
             if (!token.IsCancellationRequested && groups.ContainsKey(group.Id)) Variables.Receive(true, group.Id, contact.Peer.DeviceName, group.Snapshot?.TabName, status, body);
+        }
+    }
+
+    private async Task AskBatteries(Contact contact, CancellationToken token)
+    {
+        if (Batteries is not { } batteries || Now - contact.BatteriesAt <= timing.Health) return;
+        contact.BatteriesAt = Now;
+        var (status, body) = await Send(contact.Peer, "GET", "/batteryNames/v1", token: token);
+        string id = contact.Peer.DeviceId;
+        if (token.IsCancellationRequested || !IsLinked(id)) return;
+        switch (status)
+        {
+            case 200 when body.Length <= 1_000_000 && ParseNode(body) is JsonArray { Count: <= Relay.Core.Gear.BatteryNameShare.Most } list:
+                batteries.NoteComputer(id, contact.Peer.DeviceName, null);
+                batteries.Receive(list.Select(Relay.Core.Gear.BatteryNameShare.From).OfType<Relay.Core.Gear.BatteryNameShare>());
+                break;
+            case 404: batteries.NoteComputer(id, contact.Peer.DeviceName, "runs an older Relay; update it there"); break;
+            case 401 or 403: batteries.NoteComputer(id, contact.Peer.DeviceName, "has Relay sharing off, or isn’t linked with this computer"); break;
         }
     }
 
@@ -480,7 +504,7 @@ public sealed class LinkService : IDisposable
             case ("GET", "/peer/v1"):
                 return LinkResponse.Json(new JsonObject
                 {
-                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress", "timecode", "variables"), ["trustsYou"] = sender is not null,
+                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress", "timecode", "variables", "batteryNames"), ["trustsYou"] = sender is not null,
                     ["sharesVariablesWithYou"] = sender is not null && SharesVariables(sender),
                 });
             case ("GET", "/syncedTabs"): return SharedList(r, sender);
@@ -490,7 +514,7 @@ public sealed class LinkService : IDisposable
         string[] path = r.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
         bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["timecode", "subscribe"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
                 or ["automation", "hold" or "triggerFire" or "wordTrigger" or "buttonPress", "v1"]) or (_, ["syncedPresence"])
-            or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile" or "localPersonPhoto", _] or ["linkedVariables" or "syncedVariables", "v1"]);
+            or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile" or "localPersonPhoto", _] or ["linkedVariables" or "syncedVariables" or "batteryNames", "v1"]);
         if (!known) return LinkResponse.NotFound;
         if (sender is null) return LinkResponse.Unauthorized;
         if (path is ["timecode", "subscribe"])
@@ -542,6 +566,8 @@ public sealed class LinkService : IDisposable
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return LinkResponse.NotFound; }
             case ["linkedVariables", _]:
                 return SharesVariables(sender) ? LinkResponse.Json(Variables.ForComputers()) : LinkResponse.Json("""{"error":"forbidden"}""", 403);
+            case ["batteryNames", _]:
+                return LinkResponse.Json(new JsonArray([.. (Batteries?.Shared() ?? []).Select(s => s.ToJson())]));
             case ["syncedVariables", _]:
                 if (r.Query("groupID") is not { } used || !groups.TryGetValue(used, out var hosted) || hosted is not { IsHost: true, Snapshot: { } now }) return LinkResponse.NotFound;
                 // Asking for them shows that the tab is still open there.

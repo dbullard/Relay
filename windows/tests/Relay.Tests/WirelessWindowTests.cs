@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 using Relay.Desktop;
 using Xunit;
@@ -273,5 +275,54 @@ public sealed partial class WindowTests
         await Until(() => ShowsPart("Connected"));
         Snapshot("settings-devices");
         Assert.Equal("AD4Q", Assert.Single(Saved.Devices).Model?.Id);
+    }
+
+    [AvaloniaFact]
+    public async Task Battery_levels_go_into_channel_names_live_and_come_out_again()
+    {
+        window.New(1920, 1080);
+        AddRack();
+        gear.AddX32();
+        var desk = AddDevice(DeviceProfile.Console, "FOH", "10.0.0.30", "Behringer_X32");
+        // A pair that Match by Name can't find: the console calls it something else.
+        desk.SetBatteryNames(new() { LinksByName = false });
+        Saved.Put("devices", desk);
+        window.OpenSettings("External Devices");
+        await Until(() => Shows("FOH"));
+        Click(WithText("FOH"));
+        Snapshot("battery-names-first");
+        Assert.True(Shows("Battery in Channel Names") && Shows("No mics linked yet"));
+        ScrolledTo(Find<Button>("Add Mic"));
+        await Until(() => window.Modules.Batteries.Names.ConsoleNames(Saved.Device(desk.Id)!).Count == 4 && window.Modules.Batteries.Mics().Any(m => m.Name == "Pastor"));
+        Click(Find<Button>("Match by Name"));
+        Snapshot("battery-names-matched");
+        var linked = Saved.Device(desk.Id)!.BatteryNames()!;
+        Assert.NotEmpty(linked.Mappings);
+        Click(ScrolledTo(Find<ToggleButton>("Show Shure battery levels in channel names")));
+        Assert.True(Shows("Waiting for Live mode: renaming starts when you go Live"));
+        var first = linked.Mappings[0];
+        Click(ScrolledTo(window.GetVisualDescendants().OfType<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith($"Input {first.Input}, ", StringComparison.Ordinal) == true)));
+        Settle();
+        Snapshot("battery-names-editor");
+        Press(Avalonia.Input.Key.Escape);
+        Click(ScrolledTo(Find<Button>("Options")));
+        Snapshot("battery-names-options");
+        Click(WithText("Cancel"));
+        Click(WithText("Done"));
+
+        bool Sent(string name) => gear.Heard.Any(h => h.Contains("/config/name", StringComparison.Ordinal) && h.Contains(name, StringComparison.Ordinal));
+        Assert.False(Sent("%"));
+        AutomationSandbox.Shared.SetOn(true);
+        Session.SetLive(true);
+        await Task.Delay(2500);
+        Settle();
+        Assert.False(Sent("%"));
+        AutomationSandbox.Shared.SetOn(false);
+        await Until(() => Sent("82%"));
+        await Until(() => Saved.Device(desk.Id)!.BatteryNames()!.Mappings.Any(m => m.LastSent is not null));
+        gear.Heard.Clear();
+        Session.SetLive(false);
+        await Until(() => Sent(first.BaseName));
+        Assert.All(Saved.Device(desk.Id)!.BatteryNames()!.Mappings, m => Assert.Null(m.LastSent));
     }
 }

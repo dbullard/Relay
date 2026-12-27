@@ -41,6 +41,8 @@ public sealed class ShureChannel(int number, ShureFamily family)
     // Battery
 
     public int? BatteryPercent => exactPercent ?? (bars is { } b ? b * 20 : null);
+    /// <summary>The percentage comes from bars, which is all an AA pack gives.</summary>
+    public bool IsBatteryApproximate => exactPercent is null && bars is not null;
     public int? BatteryMinutes { get; private set; }
     private int? exactPercent, bars;
 

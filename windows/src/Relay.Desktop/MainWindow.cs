@@ -71,6 +71,9 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.SharedPicture, Modules.SharedFiles, Modules.Link.PersonPhoto) = (files.Copy, files, Modules.People.Named);
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
         Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
+        Modules.Batteries = new(Modules.Gear, Session, Modules.Automations.Runtime, () => Modules.Link.DeviceId, (title, message) => Say(title, message, 6));
+        Modules.Link.Batteries = Modules.Batteries.Names;
+        Modules.Batteries.Names.Start();
         Modules.Automations.Buttons.PressElsewhere = Modules.Runner.PressOnHost;
         painter = new SharedTabPainter(Session, Modules);
         sharing.Sharing.Draw = painter.Draw;
@@ -530,7 +533,7 @@ public sealed class MainWindow : Window, IAutomationHost
             ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
-            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
+            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear, Modules.Batteries)),
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
             () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
         new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor", "timecode", "mtc", "ltc", "send"], () => new ControlInputSettings(Modules)),
@@ -913,15 +916,18 @@ public sealed class MainWindow : Window, IAutomationHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
-        if (closing || !Session.HasUnsavedChanges) return;
+        if (closing) return;
+        if (Session.HasUnsavedChanges) ConfirmClose();
+        else if (Modules.Batteries.Names.HasNamesToRestore) RestoreAndClose();
+        else return;
         e.Cancel = true;
-        ConfirmClose();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.Batteries.Dispose();
         Modules.TimecodeShare?.Dispose();
         Modules.TimecodeOut?.Dispose();
         Modules.GearAutomation.Dispose();
@@ -933,7 +939,14 @@ public sealed class MainWindow : Window, IAutomationHost
     private async void ConfirmClose()
     {
         if (!await MayDiscard("quitting Relay")) return;
+        RestoreAndClose();
+    }
+
+    /// <summary>Consoles get their own channel names back first, unless one keeps Relay waiting.</summary>
+    private async void RestoreAndClose()
+    {
         closing = true;
+        await Task.WhenAny(Modules.Batteries.Names.Finish(), Task.Delay(1500));
         Close();
     }
 
