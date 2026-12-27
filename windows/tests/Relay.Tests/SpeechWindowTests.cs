@@ -110,6 +110,31 @@ public sealed partial class WindowTests
     }
 
     [AvaloniaFact]
+    public async Task Transcription_hears_other_languages()
+    {
+        FakeSpeech.Install(SpeechFolder);
+        FakeSpeech.Install(SpeechFolder, "many");
+        window.New(1920, 1080);
+        AddTranscriptionInput("Pulpit", "usb", 4);
+        Session.AddTile(module: ModuleModel.CreateTranscription());
+        DrawTiles();
+        FakeSpeech.Listening? Now() => speech.Streams.SingleOrDefault(s => s.IsOpen);
+        await Until(() => Now() is { Language: null });
+        window.OpenSettings("Audio Inputs");
+        Click(WithText("Transcription"));
+        // The English models have nothing to choose.
+        Assert.False(Shows("Language"));
+        Click(Find<RadioButton>("Use the Other languages speech model"));
+        await Until(() => Now() is { Language: "auto" });
+        Choose("Transcription language", "Spanish (US)");
+        await Until(() => Now() is { Language: "es-US" });
+        Snapshot("transcription-languages");
+        Click(Find<RadioButton>("Use the Best speech model"));
+        await Until(() => Now() is { Language: null });
+        Assert.Equal("es-US", Saved.Value("speechLanguage"));
+    }
+
+    [AvaloniaFact]
     public async Task Transcription_has_its_settings()
     {
         FakeSpeech.Install(SpeechFolder);

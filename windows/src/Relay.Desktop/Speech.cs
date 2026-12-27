@@ -13,7 +13,8 @@ namespace Relay.Desktop;
 
 /// <summary>A speech model that can be downloaded. They're too big to come with Relay, and have licenses of their own.</summary>
 /// <param name="IsPlain">It hears neither capitals nor punctuation.</param>
-public sealed record SpeechModel(string Id, string Title, string About, Uri Address, string Sha256, long Bytes, string License, string Page, bool IsPlain)
+/// <param name="HearsMany">It hears every language in <see cref="Languages"/>, rather than English alone.</param>
+public sealed record SpeechModel(string Id, string Title, string About, Uri Address, string Sha256, long Bytes, string License, string Page, bool IsPlain, bool HearsMany = false)
 {
     private const string Releases = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/";
     public static readonly IReadOnlyList<string> Files = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
@@ -26,6 +27,24 @@ public sealed record SpeechModel(string Id, string Title, string About, Uri Addr
         new("fastconformer-480ms-2025-07", "Small", "English, without punctuation. Uses about 300 MB of memory and 140 MB of disk space, and is easier on an older PC.",
             new(Releases + "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-480ms-int8.tar.bz2"), "da93061cbf7b708b6b65976f70b29f519be29df750d8cdcabf98c65645930f13", 105_913_204,
             "CC BY 4.0", "https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_streaming_multi", true),
+        new("nemotron-3.5-560ms-2026-06", "Other languages", "Spanish, French, German, Portuguese, Korean and many more, with capitals and punctuation. English works too, but Best is better at it. Uses about 1.1 GB of memory and 690 MB of disk space.",
+            new(Releases + "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11.tar.bz2"), "c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a", 475_271_763,
+            "OpenMDW License 1.1", "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b", false, true),
+    ];
+
+    /// <summary>Listens for whichever language is spoken.</summary>
+    public const string AnyLanguage = "auto";
+
+    /// <summary>
+    /// What a model that hears many can be told to listen for. The model knows eight more, which NVIDIA says need
+    /// training before they're of use.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Value, string Name)> Languages =
+    [
+        (AnyLanguage, "Automatic"), ("ar-AR", "Arabic"), ("bg-BG", "Bulgarian"), ("zh-CN", "Chinese (Mandarin)"), ("hr-HR", "Croatian"), ("cs-CZ", "Czech"), ("da-DK", "Danish"), ("nl-NL", "Dutch"),
+        ("en-GB", "English (UK)"), ("en-US", "English (US)"), ("et-EE", "Estonian"), ("fi-FI", "Finnish"), ("fr-CA", "French (Canada)"), ("fr-FR", "French (France)"), ("de-DE", "German"), ("hi-IN", "Hindi"),
+        ("hu-HU", "Hungarian"), ("it-IT", "Italian"), ("ja-JP", "Japanese"), ("ko-KR", "Korean"), ("nb-NO", "Norwegian"), ("pl-PL", "Polish"), ("pt-BR", "Portuguese (Brazil)"), ("pt-PT", "Portuguese (Portugal)"),
+        ("ro-RO", "Romanian"), ("ru-RU", "Russian"), ("sk-SK", "Slovak"), ("es-ES", "Spanish (Spain)"), ("es-US", "Spanish (US)"), ("sv-SE", "Swedish"), ("tr-TR", "Turkish"), ("uk-UA", "Ukrainian"), ("vi-VN", "Vietnamese"),
     ];
 
     public string Size => $"{Bytes / 1_000_000} MB";
@@ -37,7 +56,7 @@ public sealed record SpeechModel(string Id, string Title, string About, Uri Addr
 /// </summary>
 public sealed class Speech
 {
-    private const string ChosenKey = "speechModel";
+    private const string ChosenKey = "speechModel", LanguageKey = "speechLanguage";
     private static readonly TimeSpan stall = TimeSpan.FromSeconds(60);
 
     private readonly Connections saved;
@@ -70,6 +89,17 @@ public sealed class Speech
         set
         {
             saved.SetValue(ChosenKey, value.Id);
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>The language to listen for, or null when the chosen model only hears one.</summary>
+    public string? Language
+    {
+        get => !Chosen.HearsMany ? null : saved.Value(LanguageKey) is { } code && SpeechModel.Languages.Any(l => l.Value == code) ? code : SpeechModel.AnyLanguage;
+        set
+        {
+            saved.SetValue(LanguageKey, value);
             Changed?.Invoke();
         }
     }
@@ -198,10 +228,10 @@ public sealed class Speech
     /// <summary>Starts to listen with the chosen model. It loads on the listener's own thread, once for everyone.</summary>
     public SpeechListener Listen(Relay.Core.Audio.IAudioCapture audio, Func<DateTimeOffset> now, string? deviceId, int channel)
     {
-        var model = Chosen;
+        var (model, language) = (Chosen, Language);
         unload.Stop();
         lock (gate) users++;
-        var listener = new SpeechListener(audio, now, deviceId, channel, () => Load(model));
+        var listener = new SpeechListener(audio, now, deviceId, channel, () => Load(model), language);
         listener.Finished.ContinueWith(_ => Dispatcher.UIThread.Post(() =>
         {
             lock (gate) users--;
@@ -265,22 +295,33 @@ internal sealed partial class SherpaRecognizer : ISpeechRecognizer
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException) { throw new SpeechException("Speech recognition doesn't run on this computer."); }
     }
 
-    public ISpeechStream Open() => new Listening(this);
+    public ISpeechStream Open(string? language) => new Listening(this, language);
     public void Dispose() => recognizer.Dispose();
 
     [GeneratedRegex(@"\bi\b")]
     private static partial Regex Myself();
 
-    private sealed class Listening(SherpaRecognizer owner) : ISpeechStream
+    /// <summary>A model that hears many languages leaves a gap where it named one.</summary>
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex Spaces();
+
+    private sealed class Listening : ISpeechStream
     {
-        private readonly OnlineStream stream = owner.recognizer.CreateStream();
+        private readonly SherpaRecognizer owner;
+        private readonly OnlineStream stream;
+
+        public Listening(SherpaRecognizer owner, string? language)
+        {
+            (this.owner, stream) = (owner, owner.recognizer.CreateStream());
+            if (language is not null) stream.SetOption("language", language);
+        }
 
         public (string Text, bool Paused) Hear(float[] samples, int rate)
         {
             stream.AcceptWaveform(rate, samples);
             // One at a time: it already uses several cores.
             lock (owner) while (owner.recognizer.IsReady(stream)) owner.recognizer.Decode(stream);
-            string text = owner.recognizer.GetResult(stream).Text.Trim();
+            string text = Spaces().Replace(owner.recognizer.GetResult(stream).Text, " ").Trim();
             bool paused = owner.recognizer.IsEndpoint(stream);
             if (paused) owner.recognizer.Reset(stream);
             if (owner.isPlain && text.Length > 0) text = char.ToUpperInvariant(text[0]) + Myself().Replace(text[1..], "I");

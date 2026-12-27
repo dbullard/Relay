@@ -19,8 +19,9 @@ public sealed class FakeSpeech : ISpeechRecognizer
     public ConcurrentBag<Listening> Streams { get; } = [];
     public int Loaded, Unloaded;
 
-    public sealed class Listening(FakeSpeech owner) : ISpeechStream
+    public sealed class Listening(FakeSpeech owner, string? language) : ISpeechStream
     {
+        public string? Language => language;
         private string last = "";
         public ConcurrentQueue<(string Text, bool Paused)> Next { get; } = [];
         public ConcurrentQueue<float> Peaks { get; } = [];
@@ -41,9 +42,9 @@ public sealed class FakeSpeech : ISpeechRecognizer
         }
     }
 
-    public ISpeechStream Open()
+    public ISpeechStream Open(string? language)
     {
-        var stream = new Listening(this);
+        var stream = new Listening(this, language);
         Streams.Add(stream);
         return stream;
     }
@@ -57,6 +58,7 @@ public sealed class FakeSpeech : ISpeechRecognizer
     [
         new("good", "Best", "English.", new("https://models.test/good.tar.bz2"), Convert.ToHexStringLower(SHA256.HashData(Archive)), Archive.Length, "Test License", "https://models.test/good", false),
         new("other", "Small", "English, without punctuation.", new("https://models.test/other.tar.bz2"), new string('0', 64), Archive.Length, "Test License", "https://models.test/other", true),
+        new("many", "Other languages", "Many languages.", new("https://models.test/many.tar.bz2"), Convert.ToHexStringLower(SHA256.HashData(Archive)), Archive.Length, "Test License", "https://models.test/many", false, true),
     ];
 
     private static byte[] Pack()
@@ -69,10 +71,10 @@ public sealed class FakeSpeech : ISpeechRecognizer
         return packed.ToArray();
     }
 
-    public static void Install(string folder)
+    public static void Install(string folder, string model = "good")
     {
-        Directory.CreateDirectory(Path.Combine(folder, "good"));
-        foreach (string file in SpeechModel.Files) File.WriteAllText(Path.Combine(folder, "good", file), "");
+        Directory.CreateDirectory(Path.Combine(folder, model));
+        foreach (string file in SpeechModel.Files) File.WriteAllText(Path.Combine(folder, model, file), "");
     }
 }
 
@@ -114,6 +116,12 @@ public sealed class SpeechTests : IDisposable
         var lines = new LineCutter().Take(endless, true);
         Assert.Equal(endless, string.Join(' ', lines.Select(l => l.Text)));
         Assert.All(lines, l => Assert.True(l.Text.Length <= 140 && l.IsFinal));
+
+        // Chinese and Japanese have no spaces, and Arabic and Hindi end sentences with marks of their own.
+        string sentence = new string('国', 30) + "。";
+        Assert.Equal([(sentence, true), ("国", false)], new LineCutter().Take(sentence + "国", false));
+        Assert.Equal([140, 140, 20], new LineCutter().Take(new string('国', 300), true).Select(l => l.Text.Length));
+        foreach (char mark in "؟।") Assert.Equal(2, new LineCutter().Take(new string('a', 30) + mark + " b", false).Count);
     }
 
     [Fact]

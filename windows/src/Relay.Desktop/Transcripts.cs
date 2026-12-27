@@ -28,7 +28,7 @@ public sealed class Transcripts
     private SpeechModel? model;
     private bool hasModules;
 
-    private sealed record Running(SpeechListener Listener, string? DeviceId, int Channel)
+    private sealed record Running(SpeechListener Listener, string? DeviceId, int Channel, string? Language)
     {
         public bool IsStopped { get; set; }
     }
@@ -76,7 +76,7 @@ public sealed class Transcripts
                 if (!ready || !wanted.Add(key)) continue;
                 var input = source.Effective(inputs);
                 var (device, channel) = source.Linked(inputs) is { } linked ? (linked.DeviceId, linked.Channel) : (source.DeviceId, source.Channel);
-                if (running.TryGetValue(key, out var now) && (now.DeviceId != device || now.Channel != channel)) Stop(key);
+                if (running.TryGetValue(key, out var now) && (now.DeviceId != device || now.Channel != channel || now.Language != speech.Language)) Stop(key);
                 if (!running.TryGetValue(key, out now)) running[key] = now = Start(module.Id, source.Id, device, channel);
                 now.Listener.Sensitivity = input is { AutoGain: false } ? null : input?.Sensitivity ?? 0.4;
             }
@@ -104,7 +104,7 @@ public sealed class Transcripts
         string Named(TranscriptionSource source, string problem) => sources.Count > 1 ? $"{source.Name(inputs)}: {problem}" : problem;
         var failed = listening.Where(l => l.On!.Listener.Failure is not null).ToList();
         tile.Problem = failed.Count > 0 ? string.Join('\n', failed.Select(l => Named(l.Source, l.On!.Listener.Failure!)))
-            : listening.Any(l => l.On!.Listener.IsBehind) ? "This PC can't keep up, so some words are skipped. Turn off an input, or choose the Small model in Settings › Audio Inputs." : null;
+            : listening.Any(l => l.On!.Listener.IsBehind) ? "This PC can't keep up, so some words are skipped. Turn off an input" + (context.Gear.Speech.Chosen.HearsMany ? "." : ", or choose the Small model in Settings › Audio Inputs.") : null;
         tile.Level = listening.Select(l => l.On!.Listener.Level).DefaultIfEmpty(0).Max();
         tile.State = sources.Count == 0 ? TranscriptionState.Off : !installed ? TranscriptionState.NoModel : listening.Count == 0 || listening.All(l => !l.On!.Listener.IsReady && l.On.Listener.Failure is null) ? TranscriptionState.Loading
             : failed.Count == listening.Count ? TranscriptionState.Failed : TranscriptionState.Listening;
@@ -113,7 +113,7 @@ public sealed class Transcripts
     private Running Start(string moduleId, string sourceId, string? device, int channel)
     {
         var listener = context.Gear.Speech.Listen(context.Gear.Audio, () => context.Gear.Network.Now(), device, channel);
-        var on = new Running(listener, device, channel);
+        var on = new Running(listener, device, channel, context.Gear.Speech.Language);
         listener.Heard += (text, isFinal) => Dispatcher.UIThread.Post(() => { if (!on.IsStopped) Take(moduleId, sourceId, text, isFinal); });
         return on;
     }
