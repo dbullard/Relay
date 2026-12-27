@@ -144,6 +144,7 @@ final class WindowsSharingContractTests: XCTestCase {
             universalGraph: read(DashboardGraph.self, dashboard["universalGraph"]))
         let parts = AutomationDashboardIdentity.parts(tabs: merged.tabs, universalGraph: merged.universalGraph)
         XCTAssertEqual(AutomationDashboardIdentity.dashboardID(of: parts), id)
+        XCTAssertEqual(AutomationDashboardIdentity.fingerprint(of: parts), try XCTUnwrap(sent["fingerprint"] as? String))
 
         let claim = AutomationRunnerClaim(epoch: 3, since: 1_766_635_200.125)
         XCTAssertEqual(AutomationRunnerTXT.decodeClaim(sent["claim"] as? String), claim)

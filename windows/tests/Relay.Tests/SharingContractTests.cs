@@ -151,7 +151,7 @@ public class SharingContractTests
         await Until(() => got.Count == 4);
         return new()
         {
-            ["dashboard"] = JsonNode.Parse(bench.Session.File!.ToBytes()), ["dashboardID"] = dashboard, ["claim"] = claim.ToString(),
+            ["dashboard"] = JsonNode.Parse(bench.Session.File!.ToBytes()), ["dashboardID"] = dashboard, ["fingerprint"] = AutomationRunner.ShapeOf(bench.Session.File!), ["claim"] = claim.ToString(),
             ["hold"] = got["/automation/hold/v1"]!.DeepClone(), ["triggerFire"] = got["/automation/triggerFire/v1"]!.DeepClone(),
             ["wordTrigger"] = got["/automation/wordTrigger/v1"]!.DeepClone(), ["buttonPress"] = got["/automation/buttonPress/v1"]!.DeepClone(),
         };

@@ -129,6 +129,13 @@ public sealed partial class WindowTests
         Settle();
         Snapshot("runner-other");
 
+        mac.Session.EditBoard("x", g => g.Add("utility.toggle", 0, 0));
+        await Until(() => Shows("Differs on Stage Mac"));
+        Click(Named("Differs on Stage Mac"));
+        Snapshot("runner-different");
+        mac.Session.Undo();
+        await Until(() => Shows("Stage Mac Sends"));
+
         mac.Link.HoldAsked = (_, _) => false;
         window.Modules.Automations.Runtime.SetHeld(true);
         await Until(() => Shows("Stage Mac Isn’t Held"));
