@@ -268,4 +268,47 @@ public class SharingTests
         // A name that points at itself.
         Assert.Null(Bonjour.Packet.Read([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xC0, 12, 0, 1, 0, 1]));
     }
+
+    /// <summary>A question written by Relay reads back with the service's own name in one piece, and answers in parts add up.</summary>
+    [Fact]
+    public void Finds_services_by_type()
+    {
+        const string service = "_apple-midi._udp.local", name = "Stage 2.0 rig." + service;
+        var asked = Bonjour.Packet.Read(Bonjour.Questions([(service, 12), (name, 33)]))!;
+        Assert.Equal([service, name], asked.Questions.Select(q => q.Name));
+
+        using var browser = new ServiceBrowser(["_apple-midi._udp"], listens: false);
+        int changes = 0;
+        browser.Changed += () => changes++;
+        var from = System.Net.IPAddress.Parse("10.0.0.9");
+        var now = new DateTime(2026, 12, 6);
+        // Only the name so far, so its address has to be asked for.
+        Assert.Equal([(name, 33), (name, 16)], browser.Take(Answer(service, 12, 120, Named(name)), from, now));
+        Assert.Empty(browser.Take(Answer("Other._http._tcp.local", 33, 120, [0, 0, 0, 0, 0, 80, .. Named("x.local")]), from, now));
+        Assert.Empty(browser.Found);
+        Assert.Empty(browser.Take(Answer(name, 33, 120, [0, 0, 0, 0, 0x13, 0x8C, .. Named("rig.local")]), from, now));
+        browser.Take(Answer(name, 16, 120, [3, (byte)'a', (byte)'=', (byte)'1']), from, now);
+        var found = Assert.Single(browser.Found);
+        Assert.Equal(("_apple-midi._udp", "Stage 2.0 rig", "10.0.0.9:5004", "1"), (found.Type, found.Name, $"{found.Address}", found.Texts["a"]));
+        Assert.Equal(2, changes);
+
+        browser.Take(Answer(service, 12, 0, Named(name)), from, now);
+        Assert.Empty(browser.Found);
+        browser.Take(Answer(name, 33, 120, [0, 0, 0, 0, 0x13, 0x8C, .. Named("rig.local")]), from, now);
+        browser.Forget(now.AddSeconds(30));
+        Assert.Single(browser.Found);
+        browser.Forget(now.AddSeconds(40));
+        Assert.Empty(browser.Found);
+
+        // A name as it goes over the network: the part before the service is one label.
+        static byte[] Named(string text)
+        {
+            int at = text.IndexOf("._", StringComparison.Ordinal);
+            string[] labels = at > 0 ? [text[..at], .. text[(at + 1)..].Split('.')] : text.Split('.');
+            return [.. labels.SelectMany(l => (byte[])[(byte)l.Length, .. System.Text.Encoding.UTF8.GetBytes(l)]), 0];
+        }
+
+        static byte[] Answer(string name, int type, byte ttl, byte[] data) =>
+            [0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, .. Named(name), 0, (byte)type, 0, 1, 0, 0, 0, ttl, 0, (byte)data.Length, .. data];
+    }
 }
