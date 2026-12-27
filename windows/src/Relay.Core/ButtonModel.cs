@@ -112,6 +112,7 @@ public sealed class ButtonModel(JsonObject json) : JsonModel(json)
                 },
             },
             "klang" => new JsonObject { ["type"] = "klang", ["klang"] = Gear.KlangAction.Create() },
+            "companion" => new JsonObject { ["type"] = "companion", ["companion"] = Gear.CompanionAction.Create() },
             "music" => new JsonObject { ["type"] = "music", ["music"] = Music.MusicAction.Create() },
             _ => new JsonObject { ["type"] = "internalCommand", ["internalCommand"] = command },
         },

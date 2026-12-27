@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Relay.Core.Gear;
 using Relay.Core.SharedValues;
 
 namespace Relay.Core.Automation;
@@ -778,6 +779,7 @@ public sealed class AutomationRuntime
     {
         var settings = flow.Graph.Settings(node);
         if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections());
+        if (node.Kind.Key == CompanionAction.Key) return WithText(settings, "variableValue");
         if (node.Kind.Key is not (WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key)) return settings;
         settings = (JsonObject)settings.DeepClone();
         if (node.Kind.Key == VistaCommand.Key)
@@ -789,6 +791,15 @@ public sealed class AutomationRuntime
         foreach (string field in new[] { "rawCommand", "path" })
             if (settings.Str(field) is { } text) settings[field] = Values.Render(text);
         if (settings.Str("jsonBody") is { } body) settings["jsonBody"] = Values.RenderJson(body);
+        return settings;
+    }
+
+    /// <summary>The settings with one text's variables filled in, leaving the board's own alone.</summary>
+    private JsonObject WithText(JsonObject settings, string field)
+    {
+        if (settings.Str(field) is not { } text || Values.Render(text) is var filled && filled == text) return settings;
+        settings = (JsonObject)settings.DeepClone();
+        settings[field] = filled;
         return settings;
     }
 
@@ -846,7 +857,7 @@ public sealed class AutomationRuntime
     /// <summary>The same for a request to gear.</summary>
     public Task<(bool Ok, string Text)> SendHttp(HttpSend request) => output.SendHttp(request);
 
-    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or "action.klang" or "action.musicPlayer";
+    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or CompanionAction.Key or "action.klang" or "action.musicPlayer";
 
     private void Finished(GraphNode node, string? failure, string detail) =>
         Report(node.Id, failure is null ? NodeRun.Sent : NodeRun.Failed, failure ?? detail);
@@ -898,8 +909,9 @@ public sealed class AutomationRuntime
             "midi" when action.Obj("midi") is { } midi => PreparedSend.FromMidi(Midi.Bytes(midi, "kind"), midi.Int("destinationID")),
             _ => null,
         };
-        string? gear = kind switch { "klang" => "action.klang", "music" => "action.musicPlayer", _ => null };
+        string? gear = kind switch { "klang" => "action.klang", "companion" => CompanionAction.Key, "music" => "action.musicPlayer", _ => null };
         var settings = kind is null || gear is null ? [] : action.Obj(kind) ?? [];
+        if (kind == "companion") settings = WithText(settings, "variableValue");
         if (isSandboxed || sandbox.IsOn)
         {
             sandbox.Log(SandboxEntryKind.NotSent, "Button tile", send?.Text ?? (gear is null ? null : Equipment?.Describe(gear, settings)) ?? "Not on Windows yet");

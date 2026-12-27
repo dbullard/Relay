@@ -12,7 +12,7 @@ namespace Relay.Tests;
 /// <summary>Pretend gear on a pretend network. An address nobody added refuses to connect, as a real one would.</summary>
 public sealed class FakeGear : HttpMessageHandler
 {
-    /// <summary>Answers by address and path, such as "10.0.0.5:8080/api/v1/composition". A number is an error status.</summary>
+    /// <summary>Answers by address and path, such as "10.0.0.5:8080/api/v1/composition". A number is an error status, and a task holds the answer back.</summary>
     public ConcurrentDictionary<string, object> Web { get; } = [];
 
     /// <summary>Answers to the lines ProPresenter takes over TCP, by address and path.</summary>
@@ -53,19 +53,27 @@ public sealed class FakeGear : HttpMessageHandler
             : throw new SocketException((int)SocketError.ConnectionRefused),
     };
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+    /// <summary>The bodies sent, in the order of the requests that had one.</summary>
+    public ConcurrentQueue<(string Url, string Body)> Told { get; } = [];
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
         string url = request.RequestUri!.Authority + request.RequestUri.PathAndQuery;
         Asked.Enqueue((request.Method.Method, url, request.Headers.TryGetValues("X-ProPresenter-Password", out var p) ? p.First() : null));
+        if (request.Content is { } content) Told.Enqueue((url, await content.ReadAsStringAsync(stop)));
         if (Web.TryGetValue(url, out object? answer))
-            return Task.FromResult(answer switch
+        {
+            if (answer is Task<object> later) answer = await later.WaitAsync(stop);
+            if (answer is Func<string, object> asked) answer = asked(Told.Last(t => t.Url == url).Body);
+            return answer switch
             {
                 int status => new HttpResponseMessage((HttpStatusCode)status) { Content = new ByteArrayContent([]) },
                 byte[] data => new HttpResponseMessage { Content = new ByteArrayContent(data) },
                 _ => new HttpResponseMessage { Content = new StringContent(answer.ToString()!, Encoding.UTF8, "application/json") },
-            });
+            };
+        }
         if (Web.Keys.Any(k => k.StartsWith(request.RequestUri.Authority + "/", StringComparison.Ordinal)))
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteArrayContent([]) });
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteArrayContent([]) };
         throw new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused));
     }
 

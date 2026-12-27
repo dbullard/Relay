@@ -75,6 +75,40 @@ internal static class GearForms
             action.IsOnWindows ? Note("Plays the mix on the processor’s cue output, as KLANG:app’s Engineer Cue does. Musicians’ mixes don’t change.") : null);
     }
 
+    // Companion
+
+    /// <param name="value">The field for a variable's new value, which takes Relay's variables in it.</param>
+    public static StackPanel Companion(JsonObject settings, ModuleContext context, Edit edit, Control value)
+    {
+        var action = CompanionAction.From(settings);
+        var all = context.Gear.Connections.Companions;
+        var (profile, problem) = CompanionProfile.Choose(all, action.ProfileId);
+        void Set(string key, string text, SessionChange kind = SessionChange.Content) => edit(key, s => s[key] = text, kind);
+        List<(string, string)> choices = [("", all.Count == 1 ? "The only one" : "Choose…"), .. all.Select(p => (p.Id, p.IsEnabled ? p.ShownName : $"{p.ShownName} (off)"))];
+        string chosen = all.FirstOrDefault(p => Json.SameId(p.Id, action.ProfileId))?.Id ?? action.ProfileId ?? "";
+        if (chosen.Length > 0 && all.All(p => p.Id != chosen)) choices.Add((chosen, "Not on this computer"));
+        var wrong = Note("", NodeCard.Orange);
+        void Check(CompanionAction now) => (wrong.Text, wrong.IsVisible) = (problem ?? now.Problem, (problem ?? now.Problem) is not null);
+        Check(action);
+        // With one connection there's nothing to choose, unless the saved choice is gone.
+        return Rows(
+            all.Count > 1 || action.ProfileId is not null && profile is null ? Row("Companion", Pick("Companion", choices, chosen, v => edit("profile", s =>
+            {
+                if (v.Length == 0) s.Remove("profileId");
+                else s["profileId"] = v;
+            }, Rebuild))) : null,
+            Row("Action", Pick("Action", CompanionAction.Kinds, action.Kind, v => Set("kind", v, Rebuild))),
+            action.Kind == "setVariable" ? Row("Variable", Ui.Field("Custom variable name", action.Variable, v => { Set("variableName", v); Check(action with { Variable = v.Trim() }); }, "Custom variable name"))
+                : Row("Button", Ui.Field("Page/row/column", action.Button, v => { Set("button", v); Check(action with { Button = v.Trim() }); }, "Page/row/column")),
+            action.Kind == "setVariable" ? Row("Value", value) : null,
+            wrong,
+            Note(action.Kind switch
+            {
+                "holdDown" => "Add a Release action too, or the button stays held.", "setVariable" => "The custom variable must already exist in Companion.",
+                _ => "Type the position as Companion shows it, for example 1/0/3.",
+            }));
+    }
+
     // Music
 
     public static StackPanel Music(JsonObject settings, ModuleContext context, Edit edit)

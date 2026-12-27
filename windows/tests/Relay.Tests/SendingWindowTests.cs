@@ -182,4 +182,57 @@ public sealed partial class WindowTests
         Assert.True(ShowsPart("Ready to send"));
         Assert.DoesNotContain(gear.Heard, h => h.StartsWith("/add") || h.StartsWith("/load"));
     }
+
+    [AvaloniaFact]
+    public async Task Companion_is_set_up_pressed_and_read()
+    {
+        const string at = "10.0.0.6:8000/api/";
+        gear.Web[at + "connections"] = """[{"id":"1","label":"atem","enabled":true,"status":{"category":"good"}}]""";
+        gear.Web[at + "variable/atem/pgm1_input/value"] = "3";
+        gear.Web[at + "location/1/0/3/press"] = "ok";
+        gear.Web[at + "custom-variable/camera/value?value=Camera%203"] = "ok";
+        OpenAutomation();
+        window.OpenSettings("Companion");
+        await Until(() => ShowsPart("turn on HTTP API"));
+        Click(WithText("Add Companion"));
+        Type("Address", "http://10.0.0.6:8000/tablet");
+        Type("Companion variable", "$(atem:pgm1_input)");
+        Click(WithText("Add Value"));
+        await Until(() => Shows("3"));
+        Snapshot("settings-companion-edit");
+        Click(ScrolledTo(WithText("Save")));
+        await Until(() => ShowsPart("Connected"));
+        await Until(() => ShowsPart("1 device"));
+        Snapshot("settings-companion");
+        var profile = Assert.Single(Saved.Companions);
+        Assert.Equal("10.0.0.6:8000", profile.Endpoint.ToString());
+        Assert.DoesNotContain(gear.Asked, a => a.Method == "POST");
+        Click(WithText("Done"));
+
+        string go = AddNode("moduleGroup.manualTrigger", 200, 300), press = AddNode(CompanionAction.Key, 700, 300);
+        Link(go, press);
+        Board.Fit();
+        Settle();
+        Assert.True(ShowsPart("Enter the button's position"));
+        Fill("Page/row/column", "1/0/3");
+        Snapshot("automation-companion");
+        await Until(() => window.Modules.Values.Store.Text("companion_atem_pgm1_input") == "3");
+        string set = AddNode(CompanionAction.Key, 1200, 300, ("kind", "setVariable"), ("variableName", "camera"), ("variableValue", "Camera #{companion_atem_pgm1_input}"));
+        Link(go, set);
+        Session.SetLive(true);
+        AutomationSandbox.Shared.SetOn(true);
+        await Automations.Runtime.Fire(go);
+        Assert.Equal(("Sandbox: Press 1/0/3", "Sandbox: Set camera to “Camera 3”"), (Status(press)!.Value.Detail, Status(set)!.Value.Detail));
+        Assert.DoesNotContain(gear.Asked, a => a.Method == "POST");
+        AutomationSandbox.Shared.SetOn(false);
+        await Task.Delay(300);
+        await Automations.Runtime.Fire(go);
+        await Until(() => Status(press)?.Run == NodeRun.Sent && Status(set)?.Run == NodeRun.Sent);
+        Assert.Equal("Pressed 1/0/3 on Companion", Status(press)!.Value.Detail);
+        Assert.Equal(2, gear.Asked.Count(a => a.Method == "POST"));
+
+        // A Button tile's command, which uses the same queue.
+        Assert.Null(await Automations.Runtime.RunButton(new() { ["type"] = "companion", ["companion"] = new JsonObject { ["kind"] = "press", ["button"] = "1/0/3" } }, false));
+        Assert.Equal(3, gear.Asked.Count(a => a.Method == "POST"));
+    }
 }

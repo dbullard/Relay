@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
@@ -122,7 +123,7 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         var add = Ui.Plain("Add command", () => { });
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Flyout = new MenuFlyout { Items = { relay, Item("OSC message", () => Add(ButtonModel.CreateAction("osc"))), Item("MIDI message", () => Add(ButtonModel.CreateAction("midi"))),
-            Item("KLANG", () => Add(ButtonModel.CreateAction("klang"))), Item("Music", () => Add(ButtonModel.CreateAction("music"))) } };
+            Item("KLANG", () => Add(ButtonModel.CreateAction("klang"))), Item("Companion (Preview)", () => Add(NewCompanion())), Item("Music", () => Add(ButtonModel.CreateAction("music"))) } };
         return Ui.Card("Commands", actions.Count > 0 ? column : null, add,
             Ui.Wrapped(actions.Count == 0 ? "No commands. Pressing this button runs only the automations linked to it." : "Commands run in order when the button is pressed.", 11));
     }
@@ -147,7 +148,7 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         up.RenderTransform = new ScaleTransform(1, -1);
         var down = Ui.Glyph(Icons.ChevronDown, $"Move command {index + 1} down", () => Move(1), size: 11);
         (up.IsEnabled, down.IsEnabled) = (index > 0, index < count - 1);
-        string title = kind switch { "internalCommand" => "Relay command", "osc" => "OSC message", "midi" => "MIDI message", "klang" => "KLANG", "music" => "Music", _ => "Command" };
+        string title = kind switch { "internalCommand" => "Relay command", "osc" => "OSC message", "midi" => "MIDI message", "klang" => "KLANG", "companion" => "Companion", "music" => "Music", _ => "Command" };
         var rows = Ui.Column(8, Ui.Split(Ui.Text(title, 13, 600), Ui.Row(0, up, down,
             Ui.Glyph(Icons.Trash, $"Remove command {index + 1}", () => Edit(module, button, "command-remove", b => b.Arr("actions")!.RemoveAt(index), All), size: 12))));
         switch (kind)
@@ -162,9 +163,22 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
                 void Inside(string key, Action<JsonObject> edit, SessionChange how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how);
                 rows.Children.Add(kind == "klang" ? GearForms.Klang(action.Obj(kind) ?? [], context, Inside) : GearForms.Music(action.Obj(kind) ?? [], context, Inside));
                 break;
+            case "companion":
+                var companion = action.Obj(kind) ?? [];
+                rows.Children.Add(GearForms.Companion(companion, context, (key, edit, how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how),
+                    Ui.Field("Value", companion.Str("variableValue") ?? "", v => Change("value", a => { if (a.Obj(kind) is { } inside) inside["variableValue"] = v; }), "Value")));
+                break;
             default: rows.Children.Add(Ui.Wrapped("This command isn’t on Windows yet. Its settings are kept as they are for Relay for Mac.", 11)); break;
         }
         return rows;
+    }
+
+    /// <summary>It notes the only connection there is, so adding another Companion later doesn't stop it.</summary>
+    private JsonObject NewCompanion()
+    {
+        var made = ButtonModel.CreateAction("companion");
+        if (context.Gear.Connections.Companions is [var only]) made.Obj("action")!["companion"] = CompanionAction.Create(only.Id);
+        return made;
     }
 
     private static (string, string)[] Known((string Value, string Name)[] choices, string value) => choices.Any(c => c.Value == value) ? choices : [.. choices, (value, value)];

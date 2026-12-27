@@ -24,6 +24,8 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     /// <summary>Where <see cref="Connections"/> keeps these.</summary>
     protected abstract string Kind { get; }
     protected abstract string Title { get; }
+    protected virtual bool IsPreview => false;
+    protected bool IsEditing => editing is not null && VisualRoot is not null;
     protected abstract string Intro { get; }
     protected abstract string Empty { get; }
     protected abstract string Footnote { get; }
@@ -93,7 +95,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         if (VisualRoot is not null && editing is null) Refresh();
     }
 
-    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, editing is { } item ? Editor(item) : List());
+    protected void Refresh() => Content = SettingsPanel.Frame(Title, IsPreview ? Ui.Row(8, NodeCard.Preview(), Help) : Help, editing is { } item ? Editor(item) : List());
 
     private StackPanel List()
     {

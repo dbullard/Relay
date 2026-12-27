@@ -55,6 +55,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         "moduleGroup.proPresenterTrigger" => ProPresenterState(),
         "action.proPresenterTrigger" => ProPresenterAction(),
         "action.resolumeTrigger" => ResolumeAction(),
+        CompanionAction.Key => GearForms.Companion(settings, view.Modules, (key, change, kind) => Change(key, change, kind), TokenText("variableValue", "Value", "Value")),
         "action.klang" => GearForms.Klang(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
         "action.musicPlayer" => GearForms.Music(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
         ConsoleNode.Key => Console(),
@@ -133,6 +134,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             case "moduleGroup.valueTrigger":
                 var rule = Relay.Core.SharedValues.ValueRule.From(s);
                 return !rule.HasValue ? "Nothing chosen" : $"{Relay.Core.SharedValues.ValueTokens.Name(rule.Token)} {NameOf(Relay.Core.SharedValues.ValueRule.Rules, rule.Rule).ToLowerInvariant()}{(rule.Rule == "changes" ? "" : " " + rule.Comparison.Trim())}";
+            case CompanionAction.Key: return CompanionAction.From(s).Summary;
             case "action.klang": return KlangAction.From(s).Summary;
             case "action.musicPlayer": return MusicAction.From(s).Summary;
             default: return null;

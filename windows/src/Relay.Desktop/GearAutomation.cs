@@ -86,6 +86,9 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 return (plan.Problem, $"{plan.Text}\nto {console?.Name}");
             case WirelessSend.Shure or WirelessSend.Sennheiser: return WirelessSend.Plan(key, settings, Connections.Device(settings.Str("deviceId")));
             case VistaCommand.Key: return VistaCommand.Plan(settings, Connections.Device(settings.Str("selectedDeviceID")));
+            case CompanionAction.Key:
+                var press = CompanionAction.From(settings);
+                return (CompanionProfile.Choose(Connections.Companions, press.ProfileId).Problem ?? press.Problem, press.Text);
             default:
                 var music = MusicAction.From(settings);
                 try { music.Command(); }
@@ -123,6 +126,10 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 try { await VistaCommand.Send(settings, desk, Gear.Network, default); }
                 catch (GearException e) { return ($"{desk.Name}: {e.Message}", ""); }
                 return (null, $"Sent to {desk.Name}");
+            case CompanionAction.Key:
+                var pressed = CompanionAction.From(settings);
+                var companion = CompanionProfile.Choose(Connections.Companions, pressed.ProfileId).Profile!;
+                return await Gear.CompanionQueue.Send(pressed, companion.Endpoint) is { } refused ? (refused, "") : (null, $"{pressed.Done} on {companion.ShownName}");
             default:
                 var music = MusicAction.From(settings);
                 return (await context.Online.Music(music.App).Perform(music.Command()), text);

@@ -535,6 +535,7 @@ public sealed class MainWindow : Window, IAutomationHost
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
+        new("Companion", SettingsPage.Connections, Icons.Grid, ["bitfocus", "companion", "stream deck", "buttons", "variables"], () => new CompanionSettingsPage(Modules.Gear, Modules.Values)),
         new("Music", SettingsPage.Connections, Icons.Music,
             ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),

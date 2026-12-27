@@ -10,10 +10,12 @@ using System.Text.Json.Nodes;
 namespace Relay.Core.Gear;
 
 /// <summary>Gear didn't answer, or answered something else. The message is written for the person.</summary>
-public sealed class GearException(string message, bool answered = false) : Exception(message)
+public sealed class GearException(string message, bool answered = false, bool timedOut = false) : Exception(message)
 {
     /// <summary>It did answer, but refused. Trying it another way won't help.</summary>
     public bool Answered { get; } = answered;
+    /// <summary>No answer came, so what was asked may still have happened.</summary>
+    public bool TimedOut { get; } = timedOut;
 }
 
 public interface IGearSocket : IDisposable
@@ -90,6 +92,14 @@ public sealed class GearNetwork
     public async Task<byte[]> Send(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
         JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
     {
+        var (status, answer) = await Ask(method, endpoint, path, limit, stop, body, headers);
+        return status is >= 200 and < 300 ? answer : throw new GearException($"It answered with error {status}.", true);
+    }
+
+    /// <summary>The same, for gear whose status says more than that it didn't work.</summary>
+    public async Task<(int Status, byte[] Body)> Ask(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
+        JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
+    {
         if (endpoint.Url(path) is not { } url) throw new GearException($"{endpoint} isn't an address Relay can use.");
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.ParseAdd("application/json, */*");
@@ -100,10 +110,9 @@ public sealed class GearNetwork
         try
         {
             using var response = await http.SendAsync(request, limited.Token);
-            if (!response.IsSuccessStatusCode) throw new GearException($"It answered with error {(int)response.StatusCode}.", true);
-            return await response.Content.ReadAsByteArrayAsync(limited.Token);
+            return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(limited.Token));
         }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new GearException("The request timed out."); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new GearException("The request timed out.", timedOut: true); }
         catch (Exception e) when (e is HttpRequestException or IOException) { throw new GearException(Reason(e)); }
     }
 

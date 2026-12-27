@@ -21,6 +21,7 @@ public sealed class LiveValues : IDisposable
     private readonly DashboardSession session;
     private readonly Dictionary<(string Type, string Plan), IDisposable> plans = [];
     private readonly Dictionary<MusicApp, IDisposable> players = [];
+    private readonly Dictionary<string, (string Reads, CompanionReader Reader)> companions = new(StringComparer.OrdinalIgnoreCase);
     private IDisposable? timecode;
     private HashSet<string>? mentioned;
     private int ticks, membership = -1;
@@ -91,6 +92,15 @@ public sealed class LiveValues : IDisposable
         bool live = session.IsLive && session.File is not null;
         Receivers = Store.Values.Where(v => v.Binding is ValueBinding.Wireless && (!v.IsSuggested || Mentioned.Contains(v.Name))).Select(v => ((ValueBinding.Wireless)v.Binding).DeviceId).ToHashSet();
 
+        // These were each chosen in Settings, so they're read in Edit Mode too, as on the Mac.
+        var reading = session.File is null ? [] : Connections.Companions.Where(p => p.IsEnabled && p.Watched.Count > 0).ToDictionary(p => p.Id, p => (Profile: p, Reads: $"{p.Endpoint} {p.Json["watchedValues"]!.ToJsonString()}"), StringComparer.OrdinalIgnoreCase);
+        foreach (string id in companions.Keys.Where(k => reading.GetValueOrDefault(k).Reads != companions[k].Reads).ToList())
+        {
+            companions.Remove(id, out var gone);
+            gone.Reader.Dispose();
+        }
+        foreach (var (id, (profile, reads)) in reading) if (!companions.ContainsKey(id)) companions[id] = (reads, new(profile.Endpoint, profile.Watched, Gear.Network));
+
         var wantedPlans = new HashSet<(string, string)>();
         if (live && context.Planning.IsSignedIn)
             foreach (var tab in session.File!.Tabs.Where(t => Uses($"planning_center_{t.Name}_live")))
@@ -131,6 +141,7 @@ public sealed class LiveValues : IDisposable
         }
         foreach (var device in Connections.Devices) all = all.Concat(ValueCatalog.Device(device, context.Automations.Runtime.Sources.ConsoleNames(device)));
         foreach (var module in (session.File?.Tabs ?? []).SelectMany(t => t.Tiles).SelectMany(t => t.Modules)) all = all.Concat(Module(module));
+        foreach (var profile in Connections.Companions) if (companions.TryGetValue(profile.Id, out var companion)) all = all.Concat(companion.Reader.Observe(profile));
         return all.Concat(Receiving()).Concat(GearForms.Players.SelectMany(Music)).Concat(MidiTimecode());
     }
 
@@ -219,6 +230,9 @@ public sealed class LiveValues : IDisposable
         yield return new("timecode:midi:seconds", "timecode_midi_seconds", ValuePayload.Of(Math.Round(reading.Position / rate.Numbers, 2)), status);
     }
 
+    /// <summary>What a Companion's chosen values say now, for Settings.</summary>
+    public CompanionReader? Companion(string id) => companions.GetValueOrDefault(id).Reader;
+
     public void SetClockFormat(string key, ClockFormat format)
     {
         Connections.EditSettings(ValueCatalog.Formats, all => all[key] = format.ToJson());
@@ -233,6 +247,8 @@ public sealed class LiveValues : IDisposable
         session.Changed -= OnChanged;
         Match(plans, [], _ => null!);
         Match(players, [], _ => null!);
+        foreach (var (_, reader) in companions.Values) reader.Dispose();
+        companions.Clear();
         timecode?.Dispose();
         Store.Save();
     }

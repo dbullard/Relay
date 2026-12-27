@@ -134,7 +134,7 @@ public static class NodeCatalog
         new("action.sennheiserSend", "Sennheiser Wireless", "Send control commands to a Sennheiser receiver", D, "wireless", "sennheiserSendActionConfigByNodeId", WirelessSend.CreateSennheiser),
         new("action.klang", "KLANG", "Cue, mute, level or snapshot commands for a KLANG processor", D, "headphones", "klangActionConfigByNodeId", () => KlangAction.Create()),
         new("action.musicPlayer", "Music Player", "Play, pause, skip, volume or fade Spotify or Apple Music", D, "music", "musicActionConfigByNodeId", MusicAction.Create),
-        new("action.companion", "Companion", "Press a Companion button or set a Companion variable", D, "grid", OnWindows: false, Preview: true),
+        new("action.companion", "Companion", "Press a Companion button or set a Companion variable", D, "grid", "companionActionConfigByNodeId", () => CompanionAction.Create(), Preview: true),
 
         // Utilities
         new("utility.repeater", "Repeater", "Repeat downstream actions with a delay.", U, "repeat", "repeaterActionConfigByNodeId",
