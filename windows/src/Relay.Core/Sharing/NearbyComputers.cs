@@ -108,7 +108,7 @@ public sealed class Bonjour : INearbyComputers
         instance = name + suffix;
     }
 
-    private static Socket Open()
+    internal static Socket Open()
     {
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { MulticastLoopback = true };
         socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
@@ -175,10 +175,20 @@ public sealed class Bonjour : INearbyComputers
         }
     }
 
-    /// <summary>Joins on every network, also ones that came since, and sends there. A failure on one never stops the others.</summary>
     private void Send(byte[] message)
     {
-        if (socket is null) return;
+        if (socket is not null) SendEverywhere(socket, message);
+    }
+
+    /// <summary>What <see cref="ServiceBrowser"/> asks.</summary>
+    internal static byte[] Questions(IReadOnlyList<(string Name, int Type)> questions) => Message(response: false, w =>
+    {
+        foreach (var (name, type) in questions) Question(w, name, type);
+    });
+
+    /// <summary>Joins on every network, also ones that came since, and sends there. A failure on one never stops the others.</summary>
+    internal static void SendEverywhere(Socket socket, byte[] message)
+    {
         foreach (var address in Addresses())
         {
             try { socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(Group, address)); }
@@ -331,8 +341,10 @@ public sealed class Bonjour : INearbyComputers
 
     private static void Question(Writer w, string name, int type)
     {
-        if (name.EndsWith($".{Service}", StringComparison.OrdinalIgnoreCase)) WriteService(w.Data, name[..^(Service.Length + 1)]);
-        else WriteName(w.Data, name);
+        // The name in front of a service is one label, even with dots in it.
+        int service = name.LastIndexOf("._", StringComparison.Ordinal) is > 0 and var protocol ? name.LastIndexOf("._", protocol - 1, StringComparison.Ordinal) : -1;
+        if (service > 0) WriteLabel(w.Data, name[..service]);
+        WriteName(w.Data, service > 0 ? name[(service + 1)..] : name);
         Short(w.Data, type);
         Short(w.Data, 1);
         w.Questions++;
