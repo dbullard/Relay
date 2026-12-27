@@ -3,13 +3,15 @@ global using static Relay.Desktop.Looks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Relay.Core;
 
 namespace Relay.Desktop;
@@ -270,6 +272,28 @@ public sealed class Look
             fill(menu);
             menu.ShowAt(button);
         };
+    }
+
+    /// <summary>
+    /// Draws at once, or when the button that's held down in there is let go. Drawing puts new buttons in place of the
+    /// old ones, and a button that's gone by then never gets its click. For news that comes in by itself.
+    /// </summary>
+    public void DrawAfterPress(Control place, Action draw)
+    {
+        if (place.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsPressed) is not { } held)
+        {
+            draw();
+            return;
+        }
+        held.PropertyChanged += LetGo;
+
+        void LetGo(object? sender, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property != Avalonia.Controls.Button.IsPressedProperty || held.IsPressed) return;
+            held.PropertyChanged -= LetGo;
+            // The click comes right after this. More news may have, too.
+            Dispatcher.UIThread.Post(() => DrawAfterPress(place, draw));
+        }
     }
 
     public Button Plain(string text, Action action, IBrush? color = null, bool enabled = true)

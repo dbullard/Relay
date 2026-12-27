@@ -162,7 +162,10 @@ public sealed class OverviewView : GearView
     protected override object Shown()
     {
         var now = Now;
-        channels = overview.Judge(settings, [.. Readings()], now);
+        var readings = Readings().ToList();
+        // One that hasn't been reached since Live Mode started isn't lost.
+        if (Live) Gear.History.Record([.. readings.Where(r => r.IsConnected || r.WasConnected)], now);
+        channels = overview.Judge(settings, readings, now);
         check = Live && BatteryCheck.Target(settings, tab.Json.Arr("pcoServiceWindows"), now) is { } target ? BatteryCheck.From(settings, target, channels, now) : null;
 
         var frequencies = settings.ChecksFrequencies
@@ -232,7 +235,7 @@ public sealed class OverviewView : GearView
 
     private Control Summary(IReadOnlyList<OverviewChannel> shown)
     {
-        if (!Live) return OnBlack.Row(6, OnBlack.Icon(Icons.PauseCircle, Detail * 1.2, Dim), text.Line("Live data paused", Detail, 400, Dim));
+        if (!Live) return OnBlack.Row(6, OnBlack.Icon(Icons.PauseCircle, Detail * 1.2, Dim), text.Line("Live data paused", Detail, 400, Dim), HistoryButton());
         var chips = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 };
         if (settings.ShowsChips)
         {
@@ -262,7 +265,17 @@ public sealed class OverviewView : GearView
             chips.Children.Add(OnBlack.Label(new Border { Child = bell, Background = Brushes.Transparent, Padding = new(2, 5) }, settings.AlertSound ? "Alerts are on" : "Alerts are on, without sound"));
         }
         if (settings.ShowsUpdated && Updated.Length > 0) chips.Children.Add(new Border { Child = OnBlack.Row(4, OnBlack.Icon(Icons.Clock, Detail * 1.2, Dim), text.Digits(Updated, Detail, 400, Dim)), Padding = new(0, 5) });
+        chips.Children.Add(HistoryButton());
         return chips;
+    }
+
+    private Button HistoryButton()
+    {
+        var ids = channels.Select(c => c.Id).ToHashSet();
+        var button = OnBlack.Button(OnBlack.Icon(Icons.History, Detail * 1.2, Dim), () => Context.ShowSheet(close => new WirelessHistoryView(Context, ids, close)), "Wireless history", 6, Brushes.Transparent);
+        button.Padding = new(4);
+        AutomationProperties.SetName(button, "Wireless history");
+        return button;
     }
 
     private Border Count(string label, int count, Color color)

@@ -65,6 +65,7 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
         Modules.SaveText = SaveText;
+        Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
         Modules.SharedPicture = files.Copy;
@@ -169,6 +170,7 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Command Palette…", Icons.Search, () => modal.ShowPalette(commands), Key_(Key.K)),
             new("Home", Icons.Home, ShowHome, Key_(Key.D0, shift), () => !Session.IsLive),
             new("New Dashboard", Icons.NewFile, NewFromSizes, Key_(Key.N), () => !Session.IsLive) { StartsGroup = true },
+            new("New from Setup Wizard…", Icons.Sparkles, ShowSetup, null, () => !Session.IsLive),
             new("Open…", Icons.Folder, OpenDialog, Key_(Key.O), () => !Session.IsLive),
             new("Save", Icons.Save, () => _ = Save(), Key_(Key.S), Open) { StartsGroup = true },
             new("Save As…", Icons.Save, () => _ = SaveAs(), Key_(Key.S, shift), Open),
@@ -811,7 +813,7 @@ public sealed class MainWindow : Window, IAutomationHost
             modal.Dismiss();
         }
         modal.Show(new HomeView(settings, new(
-            (w, h) => New(w, h), NewFromSizes, OpenDialog, path => OpenFile(path), Close, canClose ? Hide : null, DisplaySize)) { Focusable = true },
+            (w, h) => New(w, h), NewFromSizes, ShowSetup, OpenDialog, path => OpenFile(path), Close, canClose ? Hide : null, DisplaySize)) { Focusable = true },
             canClose ? () => IsHomeShown = false : null);
     }
 
@@ -819,6 +821,43 @@ public sealed class MainWindow : Window, IAutomationHost
     private void HomeIfEmpty()
     {
         if (!Session.IsOpen) ShowHome();
+    }
+
+    /// <summary>Opens the Setup Wizard, which makes a dashboard from what it helps connect.</summary>
+    public void ShowSetup()
+    {
+        IsHomeShown = false;
+        SetupWizard wizard = null!;
+        bool isAsking = false;
+        void Show() => modal.Show(wizard, () => { if (!isAsking) HomeIfEmpty(); });
+        // A question takes the wizard's place. It comes back as it was once that's answered.
+        async Task<T> Ask<T>(Func<Task<T>> question)
+        {
+            isAsking = true;
+            try { return await question(); }
+            finally { isAsking = false; }
+        }
+        wizard = new(Modules.Gear, Modules.Planning, Modules.Online, new(
+            name => name == ModuleCards.AudioPage ? new AudioInputsPage(Modules.Gear, ChooseFolder, async (title, message, confirm) =>
+            {
+                bool yes = await Ask(() => Modules.Confirm(title, message, confirm));
+                Show();
+                return yes;
+            }) : SettingsPages(false).First(p => p.Name == name).Create(),
+            DisplaySize,
+            async (plan, name) =>
+            {
+                if (!await Ask(() => MayDiscard("creating a new one")))
+                {
+                    Show();
+                    return;
+                }
+                Modules.Clear();
+                Session.Open(plan.Create(name), null);
+                Shown();
+            },
+            () => { modal.Close(); HomeIfEmpty(); }));
+        Show();
     }
 
     private async void NewFromSizes()
@@ -913,7 +952,8 @@ public sealed class MainWindow : Window, IAutomationHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
-        if (closing || !Session.HasUnsavedChanges) return;
+        // Nobody is there to answer about the iPad when the PC itself shuts down.
+        if (closing || (!Session.HasUnsavedChanges && (Modules.Gear.Sharing.Sharing.Count == 0 || e.CloseReason == WindowCloseReason.OSShutdown))) return;
         e.Cancel = true;
         ConfirmClose();
     }
@@ -926,11 +966,13 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Automations.Dispose();
         Modules.Meters.Clear();
         Modules.Gear.SplLogging.Dispose();
+        Modules.Gear.Sharing.Dispose();
     }
 
     private async void ConfirmClose()
     {
         if (!await MayDiscard("quitting Relay")) return;
+        if (DigicoRelay.QuitWarning(Modules.Gear.Sharing.Sharing) is var (title, message) && await modal.Ask(title, message, ["Quit Anyway"], danger: true) is null) return;
         closing = true;
         Close();
     }

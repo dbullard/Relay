@@ -44,6 +44,9 @@ public sealed class Gear
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
     public Shared<Endpoint, ShureCharger> Chargers { get; }
 
+    /// <summary>DiGiCo consoles an iPad uses through this PC.</summary>
+    public DigicoSharing Sharing { get; }
+
     /// <summary>The computer's microphones and interfaces, and what each input in Settings hears, by the input's id.</summary>
     public IAudioCapture Audio { get; }
     public Shared<string, AudioMonitor> Inputs { get; }
@@ -56,6 +59,9 @@ public sealed class Gear
 
     /// <summary>What Overview tiles have to say. The window shows it.</summary>
     public WirelessAlerts Alerts { get; }
+
+    /// <summary>What the Overview tiles saw in Live Mode over the last hours.</summary>
+    public WirelessHistory History { get; } = new();
     public Action<IReadOnlyList<WirelessAlert>, bool> ShowAlerts { get; set; } = (_, _) => { };
 
     /// <summary>The mix Relay last cued on each KLANG processor. The processor doesn't say, so this is all there is to show.</summary>
@@ -64,7 +70,7 @@ public sealed class Gear
     /// <summary>What each tile last showed in Live Mode, kept on screen after it ends.</summary>
     public Dictionary<ProPresenterMonitor.Key, ProPresenterState> Paused { get; } = [];
 
-    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null, Speech? speech = null)
+    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null, Speech? speech = null, Action<bool>? keepAwake = null)
     {
         (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
@@ -75,8 +81,14 @@ public sealed class Gear
         Chargers = new(k => new(k, Network));
         Speech = speech ?? new(Connections, Path.Combine(AppSettings.Folder, "Speech"));
         Ndi = new(ndi ?? NdiRuntime.Lazily(), Network.Now, Network.Wait);
-        Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
-        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network));
+        Alerts = new((alerts, sound) =>
+        {
+            History.Record(alerts, Network.Now());
+            ShowAlerts(alerts, sound);
+        });
+        var lines = new DigicoLines(Network);
+        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines));
+        Sharing = new(Connections, Network, lines) { KeepAwake = keepAwake ?? Awake.Keep };
         Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
         SplLogging = new(Connections, Inputs, logFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Relay", "SPL Logs"), () => Network.Now());
         Connections.Changed += () =>
@@ -84,7 +96,9 @@ public sealed class Gear
             foreach (var monitor in Inputs.Running)
                 if (Connections.AudioInput(monitor.InputId) is { } input) monitor.Update(input);
             SplLogging.Match();
+            Sharing.Match();
         };
+        Sharing.Match();
     }
 
     /// <summary>Null for an input this computer doesn't have, such as one a tile brought from another.</summary>
@@ -140,6 +154,23 @@ public sealed class Gear
     public void Hear(DeviceProfile device, ShureReceiver receiver)
     {
         if (receiver.State.Channels.Count(c => c.Name is { } name && device.Hear(c.Number, name)) > 0) Connections.Put("devices", device);
+    }
+
+    /// <summary>Asks a receiver that was just added what its channels are called, so tiles have names before Live Mode.</summary>
+    public async Task ReadNames(DeviceProfile device)
+    {
+        if (HoldShure(device) is not { } lease) return;
+        using (lease)
+            for (int i = 0; i < 50 && lease.Value.Error is null; i++)
+            {
+                await Network.Wait(TimeSpan.FromSeconds(0.1), default);
+                if (!lease.Value.IsConnected || lease.Value.State.Channels.All(c => c.Name is null)) continue;
+                // The names come one by one. By then they've all had time to.
+                await Network.Wait(TimeSpan.FromSeconds(1), default);
+                break;
+            }
+        // It may have been changed or removed meanwhile.
+        if (Connections.Device(device.Id) is { } now) Hear(now, lease.Value);
     }
 
     /// <summary>The wireless channels of every receiver set up here, by receiver.</summary>

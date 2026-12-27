@@ -69,6 +69,10 @@ public sealed class ModuleContext
 
     /// <summary>Asks where to save some text: the title, the name to offer, and the text.</summary>
     public Func<string, string, string, Task> SaveText { get; set; } = (_, _, _) => Task.CompletedTask;
+
+    /// <summary>Shows something over the whole window. It gets what closes it again.</summary>
+    public Action<Func<Action, Control>> ShowSheet { get; set; } = _ => { };
+
     /// <summary>Works with other computers. The app starts it; until then nothing goes over the network.</summary>
     public LinkService? Link { get; set; }
     public LinkStore LinkStore { get; init; } = new(null);
