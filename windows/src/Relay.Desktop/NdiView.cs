@@ -109,7 +109,8 @@ public sealed class NdiView : GearView
             });
 
         layers.Children.Add(Header());
-        if (settings.ShowsOverlay) layers.Children.Add(Details(status));
+        // A small tile has no room for both the details and what's wrong.
+        if (settings.ShowsOverlay && (hasPicture || Bounds.Height >= 380)) layers.Children.Add(Details(status));
         if (!hasPicture) layers.Children.Add(Message(status));
         return new Border { Child = layers, CornerRadius = new(14), ClipToBounds = true };
     }
