@@ -30,19 +30,19 @@ public sealed class TimecodeView : GearView
 
     protected override IDisposable? Hold()
     {
-        var held = Context.Timecodes.Hold(source);
-        stream = held?.Stream;
-        return held?.Lease;
+        (var lease, stream) = Context.Timecodes.Hold(source);
+        return lease;
     }
 
     /// <summary>What's wrong, or null while there's timecode, running or stopped.</summary>
     private string? Problem(TimecodeReading? reading)
     {
         string name = Context.Timecodes.NameOf(source);
-        if (stream is null) return $"Relay for Windows can't follow {name} yet";
-        if (stream.Failure is { } failure) return source.DeviceName is { } device ? $"{device}: {failure}" : failure;
-        return reading!.Status switch
+        if (stream?.Failure is { } failure) return source.DeviceName is { } device ? $"{device}: {failure}" : failure;
+        return reading?.Status switch
         {
+            null or TimecodeStatus.Waiting => $"Waiting for {name}", TimecodeStatus.Lost => $"Link lost · {name}", TimecodeStatus.Ended => $"{name} stopped sharing",
+            TimecodeStatus.Starting when source.Link is not null => $"Connecting to {name}", TimecodeStatus.NoSignal when source.Link is not null => $"No timecode at {name}",
             TimecodeStatus.Starting => $"Starting {name}", TimecodeStatus.NoSignal => source.Device is null ? $"No timecode on {name}" : $"No LTC on {name}", _ => null,
         };
     }
@@ -51,8 +51,10 @@ public sealed class TimecodeView : GearView
     {
         var reading = stream?.Read();
         Show(reading);
-        return (Problem(reading), reading?.Rate, reading?.Status == TimecodeStatus.Stopped);
+        return (Problem(reading), reading?.Rate, Note(reading));
     }
+
+    private static string? Note(TimecodeReading? reading) => reading?.Status switch { TimecodeStatus.Stopped => "Stopped", TimecodeStatus.Freewheel => "Freewheel", _ => null };
 
     private void Count() => Show(stream?.Read());
 
@@ -97,7 +99,7 @@ public sealed class TimecodeView : GearView
         // The last value stays, dimmed, so nobody takes it for a running one.
         fitted.Opacity = problem is null ? 1 : 0.5;
         page.Children.Add(showsTitle || fit is null ? fitted : new Panel { Children = { fitted, fit } });
-        if (problem is null && TimecodeReading.Caption(reading?.Rate, reading?.Status == TimecodeStatus.Stopped ? "Stopped" : null) is { } words)
+        if (problem is null && TimecodeReading.Caption(reading?.Rate, Note(reading)) is { } words)
         {
             var caption = text.Line(words, text.Size * 0.7, 400, text.Secondary);
             caption.HorizontalAlignment = side;

@@ -65,6 +65,8 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.ChooseFile = ChooseFile;
         Modules.SaveText = SaveText;
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        Modules.TimecodeShare = new(settings, Modules.Timecodes, Modules.Link, Modules.Gear.Network.Clock, Modules.ShareOn);
+        Modules.TimecodeOut = new(settings, Modules.Timecodes, output.SendMidi, Modules.Gear.Network.Clock);
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
         Modules.SharedPicture = files.Copy;
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
@@ -531,9 +533,9 @@ public sealed class MainWindow : Window, IAutomationHost
             ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
             () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
-        new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
+        new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor", "timecode", "mtc", "ltc", "send"], () => new ControlInputSettings(Modules)),
         new("Linked Computers", SettingsPage.Network, SharingUi.MonitorIcon,
-            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers"], () => new LinkedComputersSettings(sharing, dialogs, Modules.LinkStore)),
+            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers", "timecode", "variables", "battery names"], () => new LinkedComputersSettings(sharing, dialogs, Modules)),
     ];
 
     // Automation
@@ -920,6 +922,8 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.TimecodeShare?.Dispose();
+        Modules.TimecodeOut?.Dispose();
         Modules.GearAutomation.Dispose();
         Modules.Automations.Dispose();
         Modules.Meters.Clear();

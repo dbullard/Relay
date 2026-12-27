@@ -49,16 +49,24 @@ internal sealed partial class ModuleCards
         var devices = Gear.Audio.Devices();
         var midi = context.Automations.Midi;
 
-        string chosen = source.Link is not null ? "link" : source.Device is { } on ? "ltc:" + on : $"midi:{source.Midi ?? -1}";
-        List<(string, string)> choices = [("midi:-1", "Automatic (all sources)"), .. midi.Inputs.Select(p => ($"midi:{p.Id}", p.Name)), .. devices.Select(d => ("ltc:" + d.Id, $"{d.Name} (LTC)"))];
+        var sharing = context.Link?.TimecodeSources ?? [];
+        string chosen = source.Link is { } computer ? "link:" + computer : source.Device is { } on ? "ltc:" + on : $"midi:{source.Midi ?? -1}";
+        List<(string, string)> choices = [("midi:-1", "Automatic (all sources)"), .. midi.Inputs.Select(p => ($"midi:{p.Id}", p.Name)), .. sharing.Select(p => ("link:" + p.DeviceId, $"{p.DeviceName} (Relay link)")),
+            .. devices.Select(d => ("ltc:" + d.Id, $"{d.Name} (LTC)"))];
         if (choices.All(c => c.Item1 != chosen))
-            choices.Add((chosen, source.Link is not null ? $"{source.LinkName ?? "Saved device"} (Mac only)" : source.Device is not null ? $"{source.DeviceName ?? "Saved input"} (not connected)" : "Saved source (not connected)"));
+            choices.Add((chosen, source.Link is not null ? $"{source.LinkName ?? "Saved device"} (not sharing)" : source.Device is not null ? $"{source.DeviceName ?? "Saved input"} (not connected)" : "Saved source (not connected)"));
 
         void Pick(string choice) => session.Edit("Change Timecode Settings", () =>
         {
             if (choice == chosen) return;
             var o = module.Config("timecodeConfig");
             foreach (string key in (string[])["linkSourceDeviceID", "linkSourceName"]) o.Remove(key);
+            if (choice.StartsWith("link:", StringComparison.Ordinal))
+            {
+                // The input chosen before is kept, for switching back.
+                (o["linkSourceDeviceID"], o["linkSourceName"]) = (choice[5..], sharing.FirstOrDefault(p => "link:" + p.DeviceId == choice)?.DeviceName ?? source.LinkName);
+                return;
+            }
             if (choice.StartsWith("ltc:", StringComparison.Ordinal))
             {
                 string id = choice[4..];
@@ -79,7 +87,8 @@ internal sealed partial class ModuleCards
                 sound ? Ui.Setting("Channel", Ui.Choice("Channel", [.. Enumerable.Range(0, AudioInput.MostChannels).Select(i => (i, $"{i + 1}"))], source.Channel, v => edit.Set("ltcChannel", v))) : null,
                 sound ? Note("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.") : null,
                 Ui.Plain("Refresh devices", () => { midi.Refresh(); refresh(); }),
-                new RateRow(context, () => source.Link is not null ? null : source.Device is { } device ? context.Timecodes.Audio.Peek((device, source.Channel)) : context.Timecodes.Midi.Peek(source.Midi ?? -1))),
+                new RateRow(context, () => context.Timecodes.Peek(source)),
+                sharing.Count == 0 && source.Link is null ? Note("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.") : null),
         ];
     }
 

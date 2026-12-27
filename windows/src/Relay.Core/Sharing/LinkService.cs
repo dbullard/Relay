@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Relay.Core.Automation;
+using Relay.Core.Timecode;
 
 namespace Relay.Core;
 
@@ -140,6 +141,8 @@ public sealed class LinkService : IDisposable
     /// <summary>Once a second while sharing is on.</summary>
     public event Action? Ticked;
     public event Action<string>? Linked;
+    /// <summary>A computer's link ended, from either side.</summary>
+    public event Action<string>? Unlinked;
 
     /// <summary>Set by the dashboard: the tabs this computer lets others copy or view, and their pictures.</summary>
     public Func<IReadOnlyList<OfferedTab>> Offers { get; set; } = () => [];
@@ -433,18 +436,20 @@ public sealed class LinkService : IDisposable
             case ("GET", "/peer/v1"):
                 return LinkResponse.Json(new JsonObject
                 {
-                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress"), ["trustsYou"] = sender is not null, ["sharesVariablesWithYou"] = false,
+                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress", "timecode"), ["trustsYou"] = sender is not null, ["sharesVariablesWithYou"] = false,
                 });
             case ("GET", "/syncedTabs"): return SharedList(r, sender);
             case ("GET", "/sharedTabs"): return LinkResponse.Json(new JsonArray(Offers().Select(o => (JsonNode)o.ToJson()).ToArray()));
         }
         if (r.Method is not ("GET" or "POST")) return LinkResponse.Json("""{"error":"method_not_allowed"}""", 405);
         string[] path = r.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
-        bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
+        bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["timecode", "subscribe"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
                 or ["automation", "hold" or "triggerFire" or "wordTrigger" or "buttonPress", "v1"]) or (_, ["syncedPresence"])
             or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile", _]);
         if (!known) return LinkResponse.NotFound;
         if (sender is null) return LinkResponse.Unauthorized;
+        if (path is ["timecode", "subscribe"])
+            return TimecodeAsked?.Invoke(sender, store.Secret(sender)!) is { } session ? LinkResponse.Json(session.ToJson()) : LinkResponse.NotFound;
         var body = r.Method == "POST" ? Parse(r.Body) : null;
         if (r.Method == "POST" && body is null) return LinkResponse.BadRequest;
         switch (path)
@@ -744,6 +749,7 @@ public sealed class LinkService : IDisposable
         pushedPresence.Remove(deviceId);
         foreach (var open in subscribers.Values) open.Remove(deviceId);
         if (contacts.TryGetValue(deviceId, out var contact)) (contact.Offered, contact.Presence, contact.Health) = ([], null, LinkHealth.Checking);
+        Unlinked?.Invoke(deviceId);
         Changed?.Invoke();
     }
 
@@ -853,6 +859,32 @@ public sealed class LinkService : IDisposable
         };
     }
 
+    // Timecode
+
+    /// <summary>Set while this computer shares timecode: opens a session for a linked computer that asks, with the key of their link.</summary>
+    public Func<string, byte[], LinkTimecodeSession?>? TimecodeAsked { get; set; }
+
+    /// <summary>Tells the others whether there's timecode to follow here.</summary>
+    public void ShareTimecode(bool shares)
+    {
+        if (shares == sharesTimecode) return;
+        sharesTimecode = shares;
+        if (running is not null) nearby.Change(Me);
+    }
+
+    /// <summary>The linked computers whose timecode can be followed.</summary>
+    public IReadOnlyList<Peer> TimecodeSources => LinkedContacts().Select(c => c.Peer).Where(p => p.SharesTimecode).OrderBy(p => p.DeviceName, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    /// <summary>Asks a linked computer for its timecode. Null while it isn't here or doesn't share any.</summary>
+    public async Task<LinkTimecodeFollower?> FollowTimecode(string deviceId, Func<long> clock)
+    {
+        if (TimecodeSources.FirstOrDefault(p => Json.SameId(p.DeviceId, deviceId)) is not { } peer || store.Secret(peer.DeviceId) is not { } secret) return null;
+        var (status, body) = await Send(peer, "POST", "/timecode/subscribe");
+        if (status != 200 || LinkTimecodeSession.From(Parse(body)) is not { } session) return null;
+        try { return new(new(peer.Address.Address, session.Port), session.Id, LinkTimecodePacket.Key(secret, session.Nonce), clock); }
+        catch (System.Net.Sockets.SocketException) { return null; }
+    }
+
     // Tabs to view or copy
 
     public async Task<(JsonObject? Tab, FetchProblem Problem)> FetchOffered(string deviceId, string shareId)
@@ -926,7 +958,8 @@ public sealed class LinkService : IDisposable
     // Who runs a dashboard's automations
 
     private AutomationAd? automation;
-    private Advert Me => new(DeviceId, DeviceName, server?.Port ?? store.Port, automation);
+    private bool sharesTimecode;
+    private Advert Me => new(DeviceId, DeviceName, server?.Port ?? store.Port, automation, sharesTimecode);
 
     /// <summary>Tells the others which dashboard is open here, and whether its automations run here.</summary>
     public void Announce(AutomationAd? ad)

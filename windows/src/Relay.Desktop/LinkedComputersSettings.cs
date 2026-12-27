@@ -15,16 +15,17 @@ public sealed class LinkedComputersSettings : UserControl
 {
     private readonly SharingUi ui;
     private readonly ModalHost dialogs;
+    private readonly ModuleContext context;
     private readonly TextBox port;
     private readonly ContentControl body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private string? drawn, portError;
 
     private LinkService Link => ui.Link;
 
-    public LinkedComputersSettings(SharingUi ui, ModalHost dialogs, LinkStore store)
+    public LinkedComputersSettings(SharingUi ui, ModalHost dialogs, ModuleContext context)
     {
-        (this.ui, this.dialogs) = (ui, dialogs);
-        port = Ui.Field("Network port", store.Port.ToString(CultureInfo.InvariantCulture), _ => { });
+        (this.ui, this.dialogs, this.context) = (ui, dialogs, context);
+        port = Ui.Field("Network port", context.LinkStore.Port.ToString(CultureInfo.InvariantCulture), _ => { });
         (port.Width, port.MinWidth) = (90, 0);
         void Commit()
         {

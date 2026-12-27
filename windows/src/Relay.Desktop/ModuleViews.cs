@@ -73,6 +73,9 @@ public sealed class ModuleContext
     public LinkService? Link { get; set; }
     public LinkStore LinkStore { get; init; } = new(null);
 
+    /// <summary>Where shared timecode listens. Tests keep it inside this computer.</summary>
+    public System.Net.IPAddress? ShareOn { get; init; }
+
     /// <summary>Pictures that came with another computer's tab, by their id.</summary>
     public Func<string?, string?> SharedPicture { get; set; } = _ => null;
     /// <summary>Goes up when one arrives, so tiles waiting for it are drawn again.</summary>
@@ -93,9 +96,13 @@ public sealed class ModuleContext
     /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>
     public Func<byte[], int?, bool> SendMidi { get; set; } = (_, _) => false;
 
-    /// <summary>Timecode from MIDI and from sound, shared by every tile that reads the same one.</summary>
-    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear);
+    /// <summary>Timecode from MIDI, from sound and from other computers, shared by every tile that reads the same one.</summary>
+    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear, Link);
     private Timecodes? timecodes;
+
+    /// <summary>Timecode this computer gives to linked ones, and sends over MIDI. The window sets them before anything is drawn.</summary>
+    public TimecodeShare? TimecodeShare { get; set; }
+    public TimecodeOut? TimecodeOut { get; set; }
 
     /// <summary>The DAWs that DAW Transport tiles are connected to.</summary>
     public DawTransports Daws { get; }

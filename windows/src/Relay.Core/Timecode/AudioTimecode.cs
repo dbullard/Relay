@@ -164,9 +164,12 @@ public sealed class AudioTimecode(double rate)
         return numbers switch { 24 => TimecodeRate.Fps24, 25 => TimecodeRate.Fps25, _ => frame.Drops ? TimecodeRate.Fps2997Df : TimecodeRate.Fps30 };
     }
 
-    public TimecodeReading Read(long now)
+    public TimecodeReading Read(long now) => Anchor(now)?.Read(now) ?? new(TimecodeStatus.NoSignal);
+
+    /// <summary>What it counts from, or null without a signal. Other computers get this.</summary>
+    public TimecodeAnchor? Anchor(long now)
     {
         run.Check(now);
-        return run.Anchor?.Read(now) ?? new(TimecodeStatus.NoSignal);
+        return run.Anchor;
     }
 }

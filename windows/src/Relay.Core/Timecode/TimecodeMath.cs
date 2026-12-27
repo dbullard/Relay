@@ -16,6 +16,9 @@ public sealed record TimecodeRate(string Name, double Speed, int Numbers, bool D
     /// <summary>MIDI timecode's two rate bits. It can't tell 23.976 from 24, or 29.97 NDF from 30; the measured speed does.</summary>
     public static TimecodeRate FromMidi(int bits) => (bits & 3) switch { 0 => Fps24, 1 => Fps25, 2 => Fps2997Df, _ => Fps30 };
 
+    /// <summary>The same two bits, for sending.</summary>
+    public int MidiBits => this == Fps24 || this == Fps23976 ? 0 : this == Fps25 ? 1 : Drops ? 2 : 3;
+
     /// <summary>The slower rate a measured speed can turn out to be.</summary>
     public TimecodeRate? Slower => this == Fps24 ? Fps23976 : this == Fps30 ? Fps2997Ndf : null;
 }
@@ -66,11 +69,15 @@ public sealed record TimecodeAnchor(bool Running, TimecodeRate Rate, double Fram
     }
 }
 
-public enum TimecodeStatus { Starting, NoSignal, Locked, Stopped }
+/// <summary>The last four are for another computer's timecode: still counting without news, gone quiet, no longer shared, and not there to ask yet.</summary>
+public enum TimecodeStatus { Starting, NoSignal, Locked, Stopped, Freewheel, Lost, Ended, Waiting }
 
 /// <summary>Where a timecode is right now.</summary>
 public sealed record TimecodeReading(TimecodeStatus Status, TimecodeRate? Rate = null, double Position = 0)
 {
+    /// <summary>Whether the numbers are counting.</summary>
+    public bool IsRunning => Status is TimecodeStatus.Locked or TimecodeStatus.Freewheel;
+
     public int? Frame => Rate is null ? null : (int)Math.Floor(Position);
     public string? Text => Rate is null ? null : TimecodeValue.At(Frame!.Value, Rate).Text(Rate);
 
