@@ -143,6 +143,11 @@ internal sealed partial class ModuleCards
                 .. Port("MIDI output", "midiOutputDestinationID", s.Output, midi.Outputs, DawTransportSettings.MacOutput, "Relay HUI Out"),
                 Ui.Plain("Refresh MIDI devices", () => { midi.Refresh(); refresh(); }), Note(daw.Setup),
             ]),
+            Ui.Card("Network MIDI", new NetworkMidiRows(context.NetworkMidi, s, id => session.Edit("Change DAW Transport Settings", () =>
+                {
+                    var o = DawTransportSettings.Edit(module);
+                    (o["midiInputSourceID"], o["midiOutputDestinationID"]) = (id, id);
+                })), Note(NetworkMidiRows.Help(daw))),
             Ui.Card("Counter", Ui.Setting("Source", Ui.Choice("Counter source", sources, counter, v => session.Edit("Change DAW Transport Settings", () =>
                 {
                     var o = DawTransportSettings.Edit(module);

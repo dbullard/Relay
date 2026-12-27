@@ -96,6 +96,10 @@ public sealed class ModuleContext
 
     /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
     public IMidiPorts? Midi { get; init; }
+    /// <summary>Those and network MIDI. The window sets it before anything is drawn.</summary>
+    public NetworkMidiPorts NetworkMidi { get; set; } = null!;
+    /// <summary>Looks for network MIDI on other computers. Null for the real search; tests set their own.</summary>
+    public Func<Relay.Core.IServiceBrowser>? FindNetworkMidi { get; init; }
     public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
 
     /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>

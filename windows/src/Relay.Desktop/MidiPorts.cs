@@ -265,10 +265,7 @@ public sealed class WindowsMidiPorts : IMidiPorts
         foreach (var listener in listeners.ToList()) listener(inputs[index].Name, message, Stopwatch.GetElapsedTime(at));
     }
 
-    public static int LengthOf(byte status) => status switch
-    {
-        >= 0xF8 or 0xF6 => 1, 0xF1 or 0xF3 => 2, 0xF2 => 3, >= 0xF0 => 1, >= 0xC0 and < 0xE0 => 2, _ => 3,
-    };
+    public static int LengthOf(byte status) => Core.Midi.RtpMidi.LengthOf(status);
 
     public void Dispose()
     {

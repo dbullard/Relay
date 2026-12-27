@@ -22,6 +22,10 @@ public sealed class AppSettings
     public int OscListenPort { get; set; } = Automations.UsualOscPort;
     public bool MidiInput { get; set; } = true;
 
+    /// <summary>Whether network MIDI is on, and the computers it connects to by itself.</summary>
+    public bool NetworkMidi { get; set; }
+    public List<string> NetworkMidiComputers { get; set; } = [];
+
     /// <summary>The timecode linked computers can follow, and the one sent as MIDI timecode, as <see cref="TimecodeSource.Stored"/> reads them. Null for none.</summary>
     public string? TimecodeShared { get; set; }
     public string? TimecodeSharedName { get; set; }

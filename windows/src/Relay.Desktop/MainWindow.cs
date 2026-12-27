@@ -50,7 +50,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         Modules.Online ??= new Online(Modules.Gear.Connections);
-        var midi = Modules.Midi ?? new WindowsMidiPorts();
+        var midi = Modules.NetworkMidi = new(Modules.Midi ?? new WindowsMidiPorts(), new(Modules.LinkStore.DeviceName, Modules.FindNetworkMidi), settings);
         var output = Modules.Output ?? new AutomationOutput(midi);
         Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear);
         Modules.Automations.HearWords(Modules.Transcripts);
