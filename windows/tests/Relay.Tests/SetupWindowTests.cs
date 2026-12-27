@@ -1,6 +1,7 @@
 using System.Net;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Relay.Core.Gear;
 using Xunit;
 
@@ -103,5 +104,141 @@ public sealed partial class WindowTests
         Saved.Remove("devices", desk.Id);
         Assert.False(awake);
         Assert.Empty(window.Modules.Gear.Sharing.Sharing);
+    }
+
+    [AvaloniaFact]
+    public async Task The_setup_wizard_builds_a_dashboard()
+    {
+        AddNetwork();
+        Assert.True(Shows("Guided"));
+        Snapshot("home-guided");
+        Click(WithText("Start Setup…"));
+        Assert.True(Shows("Connect your services") && Shows("0 of 3 connected"));
+        Snapshot("setup-services");
+
+        // A service opens its page of Settings in place.
+        Click(WithText("ProPresenter"));
+        Assert.True(Shows("Add Profile") && Shows("Connect your services"));
+        Press(Key.OemOpenBrackets, RawInputModifiers.Control);
+        Assert.False(Shows("Add Profile"));
+        Saved.Put("proPresenter", ProPresenterProfile.Create("Slides", "10.0.0.10"));
+        Settle();
+        Assert.True(Shows("Host set") && Shows("1 of 3 connected"));
+
+        Press(Key.Enter);
+        Assert.True(Shows("Find your devices"));
+        await Until(() => Shows("MIC3.101") && Shows("Monitor Wing") && Shows("IEM3.107") && Shows("FOH"));
+        await Until(() => Shows("Found 4 devices"));
+        Click(Find<Button>("Add FOH"));
+        Assert.Equal("FOH", Saved.Devices.Single().Name);
+        Assert.True(Shows("1 device added") && Shows("Added"));
+        Snapshot("setup-devices");
+        Click(WithText("Add All"));
+        Assert.True(Shows("4 devices added"));
+        Click(WithText("Add by IP…"));
+        Assert.True(Shows("Add Device") && Shows("Find your devices"));
+        Click(WithText("Cancel"));
+        Assert.True(Shows("Found 4 devices"));
+
+        Click(WithText("Continue"));
+        Assert.True(Shows("Build your dashboard") && Shows("2 consoles are saved for Automation. Consoles don't get a tile.") && Shows("2 tiles · This Display"));
+        Click(ScrolledTo(Find<Button>("Time")));
+        Click(ScrolledTo(Find<Button>("IEM3.107")));
+        Click(Find<Button>("4K, 3840 by 2160"));
+        Assert.True(Shows("2 tiles · 4K"));
+        // Choices last while going back and forth.
+        Click(WithText("Back"));
+        Click(WithText("Continue"));
+        Assert.True(Shows("2 tiles · 4K"));
+        var name = Find<TextBox>("Tab name");
+        name.Text = "Sunday";
+        Settle();
+        Snapshot("setup-build");
+        Click(WithText("Create Dashboard"));
+
+        Assert.False(Shows("Build your dashboard"));
+        var tab = Session.Tab!;
+        Assert.Equal("Sunday", tab.Name);
+        Assert.Equal((3840, 2160), Session.File!.CanvasSize(tab));
+        Assert.Equal(["MIC3.101 shureWireless", "Time time"], tab.Tiles.Select(t => $"{t.Name} {t.Modules.Single().Type}"));
+        Assert.Equal((3840, 2160), (tab.Tiles.Max(t => t.X + t.Width), tab.Tiles.Max(t => t.Height)));
+        Assert.True(Shows("MIC3.101"));
+    }
+
+    [AvaloniaFact]
+    public async Task The_setup_wizard_waits_while_it_asks()
+    {
+        window.New(1920, 1080);
+        Session.AddTile();
+        window.ShowSetup();
+        Settle();
+        for (int i = 0; i < 2; i++) Click(WithText("Continue"));
+        Assert.True(Shows("Pick tiles to see them here."));
+        Click(ScrolledTo(Find<Button>("Text")));
+        Click(WithText("Create Dashboard"));
+        // The open dashboard isn't saved. Cancel goes back to the wizard as it was.
+        Assert.True(Shows("Unsaved Dashboard"));
+        Click(WithText("Cancel"));
+        await Until(() => Shows("1 tile · This Display"));
+        Click(WithText("Create Dashboard"));
+        Click(WithText("Don’t Save"));
+        await Until(() => Session.Tab!.Tiles.Single().Name == "Text");
+
+        // Nothing is made when it's closed, and without a dashboard Home comes back.
+        Session.Close();
+        window.ShowSetup();
+        Settle();
+        Press(Key.Escape);
+        Assert.True(Shows("Guided"));
+        Assert.False(Session.IsOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task The_setup_wizard_says_when_nothing_is_found()
+    {
+        gear.Networks.Add(Subnet.Of(IPAddress.Parse("10.0.0.2"), 24));
+        window.ShowSetup();
+        Settle();
+        Click(Find<Button>("Step 2, Devices, Mixers and wireless receivers"));
+        Assert.True(Shows("Scanning this network…"));
+        Snapshot("setup-scanning");
+        await Until(() => Shows("No devices found"));
+        Snapshot("setup-nothing");
+        Click(WithText("Add by IP…"));
+        var address = ScrolledTo(Find<TextBox>("Host / IP Address"));
+        address.Text = "10.0.0.44";
+        Settle();
+        Click(ScrolledTo(WithText("Save")));
+        Assert.True(Shows("1 device added") && Shows("Find your devices"));
+        Assert.Equal("10.0.0.44", Saved.Devices.Single().Endpoint.Host);
+    }
+
+    [AvaloniaFact]
+    public void A_setup_plan_has_a_tile_for_what_is_set_up()
+    {
+        var shure = DeviceProfile.Create(DeviceProfile.Shure, "Rack", "10.0.0.20", "AD4Q");
+        var off = DeviceProfile.Create(DeviceProfile.Shure, "Off", "10.0.0.21", "AD4Q");
+        off.IsEnabled = false;
+        var sennheiser = DeviceProfile.Create(DeviceProfile.Sennheiser, "EW", "10.0.0.22");
+        foreach (var device in new[] { shure, off, sennheiser, DeviceProfile.Create(DeviceProfile.Console, "FOH", "10.0.0.30", "Behringer_X32") }) Saved.Put("devices", device);
+        var mic = Relay.Core.Audio.AudioInput.Create("Room");
+        Saved.Put(Relay.Core.Audio.AudioInput.Kind, mic);
+
+        Desktop.SetupPlan Plan(string[]? left = null, string[]? starters = null, double width = 1920, double height = 1080) => new(Saved, (left ?? []).ToHashSet(), (starters ?? []).ToHashSet(), (width, height));
+        var plan = Plan();
+        Assert.Equal(["Rack", "EW", "Room"], plan.Picked.Select(t => t.Title));
+        Assert.Equal((1, 12, true), (plan.WithoutTile, plan.Starters.Count, plan.Fits));
+        Assert.Equal(3, plan.Places.Count);
+        var modules = plan.Create(" ").Tabs[0].Tiles.Select(t => t.Modules.Single().Json.ToJsonString()).ToList();
+        Assert.Contains($"\"selectedChannel\":{{\"deviceID\":\"{shure.Id}\",\"channelIndex\":1}}", modules[0]);
+        Assert.Contains($"\"externalDeviceID\":\"{sennheiser.Id}\"", modules[1]);
+        Assert.Contains($"\"inputID\":\"{mic.Id}\"", modules[2]);
+        Assert.Equal("Tab 1", plan.Create(" ").Tabs[0].Name);
+
+        plan = Plan([$"device:{shure.Id}", $"device:{sennheiser.Id}", $"input:{mic.Id}"], ["time"]);
+        Assert.Equal(new Relay.Core.TileRect(0, 0, 1920, 1080), Assert.Single(plan.Places));
+        plan = Plan([$"device:{shure.Id}", $"device:{sennheiser.Id}", $"input:{mic.Id}"]);
+        Assert.True(plan.Fits && plan.Places.Count == 0);
+        Assert.False(Plan(starters: ["time", "text", "image"], width: 100, height: 100).Fits);
     }
 }

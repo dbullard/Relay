@@ -74,7 +74,8 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         string now = string.Join('\n', Items.Select(i => i.Json.ToJsonString())) + Gear.Connections.Value(Kind + "Active");
         if (now == listed) return;
         listed = now;
-        foreach (var item in Items.Where(i => !tests.ContainsKey(i.Id))) Check(item);
+        if (Done is null)
+            foreach (var item in Items.Where(i => !tests.ContainsKey(i.Id))) Check(item);
         if (editing is null && Instead is null) Refresh();
     }
 
@@ -129,6 +130,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         return Ui.Split(row, Action(item));
     }
 
+    /// <summary>What to do once the one being added is saved or cancelled, when that's all the page was opened for.</summary>
+    protected Action? Done { get; init; }
+
     protected void Edit(T item, bool added)
     {
         // Changes go to a copy, so Cancel has nothing to put back.
@@ -145,6 +149,11 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             editing = null;
             Saved(item);
             Gear.Connections.Put(Kind, item);
+            if (Done is { } done)
+            {
+                done();
+                return;
+            }
             Check(item);
             Refresh();
         });
@@ -152,7 +161,12 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         var fields = Ui.Card(isNew ? $"Add {Noun}" : $"Edit {Noun}", Fields(item));
         fields.AddHandler(TextBox.TextChangedEvent, (_, _) => Allow());
         Allow();
-        var left = Ui.Row(8, Ui.Plain("Cancel", () => { editing = null; Refresh(); }));
+        var left = Ui.Row(8, Ui.Plain("Cancel", () =>
+        {
+            editing = null;
+            if (Done is { } done) done();
+            else Refresh();
+        }));
         if (!isNew) left.Children.Add(Ui.Plain("Delete", () => { editing = null; Gear.Connections.Remove(Kind, item.Id); }, Ui.Red));
         return Ui.Column(16, fields, Ui.Split(left, save));
     }

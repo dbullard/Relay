@@ -12,6 +12,13 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
 {
     private readonly Dictionary<string, string> untrusted = [];
 
+    /// <summary>Only adds one device, and then says it's done.</summary>
+    public DeviceSettingsPage(Gear gear, Action done) : this(gear)
+    {
+        Done = done;
+        Edit(New(), true);
+    }
+
     protected override Button Finder
     {
         get

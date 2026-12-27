@@ -4,6 +4,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 
 ## What works
 
+- The Setup Wizard, from Home or New from Setup Wizard… in the menu: sign in to services, find devices on the network, and build a first dashboard from them.
 - Home, tabs, the canvas (pan, zoom, grid, snapping, guides), tiles, the inspector, undo, and full-screen Live Mode.
 - Selecting several tiles: Shift-click, drag a box on empty canvas, or Ctrl+A. They move, resize, copy, hide and take formatting together. Tile groups and the Arrange commands work too. Pan with the scroll wheel or by dragging with the middle button.
 - Modules: Text, Time (clock, countdown, timer), Person, Image and Separator.
@@ -14,8 +15,9 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Resolume: every layer or what's playing, with the time left, for as many Resolume computers as you like.
 - Rosters, with import from Excel, CSV and tab-separated text, and the Picker and Roster Team Assignments modules that read them.
 - PCO Team Assignments, with each person's status, times, photo and gear, and an editor for giving gear to positions and people.
-- Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers and alerts. Alerts show in Relay's window with a sound, not as Windows notifications.
+- Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers, alerts and a history of the last 12 hours that exports to CSV. Alerts show in Relay's window with a sound, not as Windows notifications.
 - Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
+- Scan Network under Settings › External Devices finds Shure, Sennheiser, KLANG and most consoles, and Settings › ProPresenter lists the ones it finds. DiGiCo iPad Sharing lets a DiGiCo iPad and Relay use one console together. All of this has only met stand-ins so far, not a real network.
 - SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
 - Timecode from MIDI or from sound (SMPTE LTC), and DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports.
 - Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
@@ -30,8 +32,8 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 
 ## What isn't here yet
 
-- Shared Values, finding ProPresenter on the network by itself, and the Setup Wizard.
-- Finding receivers and consoles on the network, DiGiCo's iPad relay, wireless history, and KLANG's own channel levels and mutes.
+- Shared Values.
+- KLANG's own channel levels and mutes.
 - Modules from a newer Relay for Mac show as a placeholder. Their settings, and everything else this app doesn't know, stay in the file unchanged.
 - Live Transcription in other languages, and the Mac's choice of speech engine. The choice is kept in the file for the Mac.
 - Automation nodes that change consoles, wireless names, lights or Companion, KLANG's mutes, levels and snapshots, and the Value trigger. They show on the board and stay in the file, but don't run here. If this computer is the one that runs the automations, nobody sends those; the toolbar warns when a linked computer has the dashboard open too.
@@ -64,7 +66,7 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 |---|---|
 | `src/Relay.Core` | The dashboard file, editing, undo, layout and time. No UI. |
 | `src/Relay.Desktop` | The app, in C# with [Avalonia](https://avaloniaui.net). |
-| `tests/Relay.Tests` | Tests for both. Planning Center, gear, MIDI and everything automations send are stand-ins there, and other computers are inside the test; no test sends anything to another computer. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window. |
+| `tests/Relay.Tests` | Tests for both. Planning Center, gear, MIDI and everything automations send are stand-ins there, and other computers are inside the test; no test sends anything to another computer or looks for one. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window. |
 
 ## Automations
 
