@@ -44,21 +44,40 @@ internal sealed partial class ModuleCards
 
     public Control[] Timecode(ModuleModel module)
     {
-        var source = TimecodeSource.From(module.Json.Obj("timecodeConfig"));
-        var edit = Beside(module, "Timecode", "timecodeConfig");
+        var config = module.Json.Obj("timecodeConfig");
+        return
+        [
+            Ui.Card("General", Beside(module, "Timecode", "timecodeConfig").Toggle("Show title", "showHeader", config?.Bool("showHeader") ?? true)),
+            Ui.Card("Source", TimecodeSourceRows(config, "Timecode", module.Id, () => module.Config("timecodeConfig"))),
+        ];
+    }
+
+    /// <summary>Picks where timecode comes from, for the Timecode module and for whatever else follows timecode.</summary>
+    /// <param name="target">The part of the dashboard that holds the choice, made if it's missing.</param>
+    public Control?[] TimecodeSourceRows(JsonObject? config, string name, string id, Func<JsonObject> target)
+    {
+        var source = TimecodeSource.From(config);
         var devices = Gear.Audio.Devices();
         var midi = context.Automations.Midi;
 
-        string chosen = source.Link is not null ? "link" : source.Device is { } on ? "ltc:" + on : $"midi:{source.Midi ?? -1}";
-        List<(string, string)> choices = [("midi:-1", "Automatic (all sources)"), .. midi.Inputs.Select(p => ($"midi:{p.Id}", p.Name)), .. devices.Select(d => ("ltc:" + d.Id, $"{d.Name} (LTC)"))];
+        var sharing = context.Link?.TimecodeSources ?? [];
+        string chosen = source.Link is { } computer ? "link:" + computer : source.Device is { } on ? "ltc:" + on : $"midi:{source.Midi ?? -1}";
+        List<(string, string)> choices = [("midi:-1", "Automatic (all sources)"), .. midi.Inputs.Select(p => ($"midi:{p.Id}", p.Name)), .. sharing.Select(p => ("link:" + p.DeviceId, $"{p.DeviceName} (Relay link)")),
+            .. devices.Select(d => ("ltc:" + d.Id, $"{d.Name} (LTC)"))];
         if (choices.All(c => c.Item1 != chosen))
-            choices.Add((chosen, source.Link is not null ? $"{source.LinkName ?? "Saved device"} (Mac only)" : source.Device is not null ? $"{source.DeviceName ?? "Saved input"} (not connected)" : "Saved source (not connected)"));
+            choices.Add((chosen, source.Link is not null ? $"{source.LinkName ?? "Saved device"} (not sharing)" : source.Device is not null ? $"{source.DeviceName ?? "Saved input"} (not connected)" : "Saved source (not connected)"));
 
-        void Pick(string choice) => session.Edit("Change Timecode Settings", () =>
+        void Pick(string choice) => session.Edit($"Change {name} Settings", () =>
         {
             if (choice == chosen) return;
-            var o = module.Config("timecodeConfig");
+            var o = target();
             foreach (string key in (string[])["linkSourceDeviceID", "linkSourceName"]) o.Remove(key);
+            if (choice.StartsWith("link:", StringComparison.Ordinal))
+            {
+                // The input chosen before is kept, for switching back.
+                (o["linkSourceDeviceID"], o["linkSourceName"]) = (choice[5..], sharing.FirstOrDefault(p => "link:" + p.DeviceId == choice)?.DeviceName ?? source.LinkName);
+                return;
+            }
             if (choice.StartsWith("ltc:", StringComparison.Ordinal))
             {
                 string id = choice[4..];
@@ -74,12 +93,13 @@ internal sealed partial class ModuleCards
         bool sound = source.Link is null && source.Device is not null;
         return
         [
-            Ui.Card("General", edit.Toggle("Show title", "showHeader", module.Json.Obj("timecodeConfig")?.Bool("showHeader") ?? true)),
-            Ui.Card("Source", Ui.Setting("Source", Ui.Choice("Source", choices, chosen, Pick)),
-                sound ? Ui.Setting("Channel", Ui.Choice("Channel", [.. Enumerable.Range(0, AudioInput.MostChannels).Select(i => (i, $"{i + 1}"))], source.Channel, v => edit.Set("ltcChannel", v))) : null,
-                sound ? Note("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.") : null,
-                Ui.Plain("Refresh devices", () => { midi.Refresh(); refresh(); }),
-                new RateRow(context, () => source.Link is not null ? null : source.Device is { } device ? context.Timecodes.Audio.Peek((device, source.Channel)) : context.Timecodes.Midi.Peek(source.Midi ?? -1))),
+            Ui.Setting("Source", Ui.Choice("Source", choices, chosen, Pick)),
+            sound ? Ui.Setting("Channel", Ui.Choice("Channel", [.. Enumerable.Range(0, AudioInput.MostChannels).Select(i => (i, $"{i + 1}"))], source.Channel,
+                v => session.Edit($"Change {name} Settings", () => target()["ltcChannel"] = v, All, $"ltcChannel-{id}"))) : null,
+            sound ? Note("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.") : null,
+            Ui.Plain("Refresh devices", () => { midi.Refresh(); refresh(); }),
+            new RateRow(context, () => context.Timecodes.Peek(source)),
+            sharing.Count == 0 && source.Link is null ? Note("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.") : null,
         ];
     }
 
@@ -123,6 +143,11 @@ internal sealed partial class ModuleCards
                 .. Port("MIDI output", "midiOutputDestinationID", s.Output, midi.Outputs, DawTransportSettings.MacOutput, "Relay HUI Out"),
                 Ui.Plain("Refresh MIDI devices", () => { midi.Refresh(); refresh(); }), Note(daw.Setup),
             ]),
+            Ui.Card("Network MIDI", new NetworkMidiRows(context.NetworkMidi, s, id => session.Edit("Change DAW Transport Settings", () =>
+                {
+                    var o = DawTransportSettings.Edit(module);
+                    (o["midiInputSourceID"], o["midiOutputDestinationID"]) = (id, id);
+                })), Note(NetworkMidiRows.Help(daw))),
             Ui.Card("Counter", Ui.Setting("Source", Ui.Choice("Counter source", sources, counter, v => session.Edit("Change DAW Transport Settings", () =>
                 {
                     var o = DawTransportSettings.Edit(module);

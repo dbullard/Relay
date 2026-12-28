@@ -1,11 +1,13 @@
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Gear;
 using Relay.Core.SharedValues;
 using Relay.Desktop;
 using Xunit;
+using Freshness = Relay.Core.SharedValues.Freshness;
 
 namespace Relay.Tests;
 
@@ -64,11 +66,65 @@ public sealed partial class WindowTests
     {
         OpenAutomation();
         var value = Values.Create("speaker", new ValueBinding.Manual(), ValuePayload.Of("Sam"))!;
-        Assert.Equal("Next: Sam", window.Modules.Fill("Next: #{shared:speaker}"));
-        var tile = new TextNoteView(() => new TextBlock { Text = window.Modules.Fill("#{speaker}") }, "#{speaker}", window.Modules);
+        Assert.Equal("Next: Sam", window.Modules.Fill("Next: #{shared:speaker}", null));
+        var tile = new TextNoteView(() => new TextBlock { Text = window.Modules.Fill("#{speaker}", null) }, "#{speaker}", null, window.Modules);
         Assert.Equal("Sam", ((TextBlock)tile.Child!).Text);
         Values.SetManual(value.Id, ValuePayload.Of("Alex"));
-        Assert.Equal("Alex", window.Modules.Fill("#speaker"));
+        Assert.Equal("Alex", window.Modules.Fill("#speaker", null));
+    }
+
+    [AvaloniaFact]
+    public async Task Variables_go_between_linked_computers()
+    {
+        using var mac = new TestComputer(network, "Stage Mac");
+        mac.Session.AddTile(null, ModuleModel.CreateText("Now: #{song}, #{info.key}"));
+        mac.Session.SelectTile(null);
+        mac.Session.RenameTab("Stage");
+        mac.Sharing.Share(0);
+        string song = "Doxology";
+        LinkedVariable Has(string name, JsonObject payload, string kind, string status = "live") => new(Relay.Core.Json.NewId(), name, payload, status, 788_000_000, kind);
+        mac.Link.Variables.Here = () =>
+        [
+            new(Has("song", ValuePayload.Of(song).ToJson(), "manual"), null, null), new(Has("cue", ValuePayload.Of(4).ToJson(), "osc", "stale"), null, null),
+            new(Has("info", ValuePayload.OfJson("""{"key":"G"}""").ToJson(), "integrations"), null, null), new(Has("battery", ValuePayload.Of(80).ToJson(), "wireless", "stale"), null, null),
+        ];
+        Sharing.Start();
+        window.New(1920, 1080);
+        Values.Create("song", new ValueBinding.Manual(), ValuePayload.Of("Mine"));
+        Values.Create("only_here", new ValueBinding.Manual(), ValuePayload.Of("Yes"));
+        await Until(() => Sharing.Nearby.Count == 1);
+        _ = Sharing.Link(mac.Id, "connect");
+        await Until(() => mac.Link.Requests.Count == 1);
+        mac.Link.Approve(mac.Link.Requests[0].RequestId);
+        string token = $"linked_{mac.Id.ToLowerInvariant().Replace('-', '_')}_";
+        await Until(() => Values.Text(token + "song") == "Doxology" && Sharing.SharedBy(mac.Id).Count == 1 && Shows("Other Computers"));
+        Assert.Equal((Freshness.Current, Freshness.Quiet, Freshness.OutOfDate),
+            (Values.Reading(token + "song")!.Freshness, Values.Reading(token + "cue")!.Freshness, Values.Reading(token + "battery")!.Freshness));
+        Assert.DoesNotContain(Values.Values, v => v.Name.StartsWith("linked_", StringComparison.Ordinal));
+        await Until(() => mac.Link.Variables.Entries.Any(e => e.Value.Name == "only_here" && e.Value.Shown == "Yes"));
+
+        // A joined tab says what it says on the computer that shares it.
+        Choose(OthersMenu(), "Edit “Stage” Together");
+        bool Says(string text) => window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && (t.Inlines?.Text ?? t.Text) == text);
+        await Until(() => Says("Now: Doxology, G"));
+        Assert.Equal("Mine", window.Modules.Fill("#{song}", null));
+        Assert.Equal("Yes", window.Modules.Fill("#{only_here}", Session.Tab));
+        song = "Amazing Grace";
+        await Until(() => Says("Now: Amazing Grace, G"));
+
+        window.Modules.OpenVariables(null);
+        Settle();
+        Click(Find<Button>("From Linked Computers"));
+        Click(Find<Button>("Stage Mac"));
+        Click(window.GetVisualDescendants().OfType<Button>().Last(b => b.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(b) == "Manual"));
+        Snapshot("variables-linked");
+        Assert.True(ShowsPart("Amazing Grace"));
+        Click(Find<Button>("From Shared Tabs"));
+        Click(Find<Button>("Stage Mac"));
+        Click(window.GetVisualDescendants().OfType<Button>().Last(b => b.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(b) == "Manual"));
+        Snapshot("variables-shared-tab");
+        mac.Link.SetOn(false);
+        await Until(() => Values.Reading(token + "song")?.Freshness == Freshness.OutOfDate);
     }
 
     [AvaloniaFact]
@@ -84,7 +140,7 @@ public sealed partial class WindowTests
         Snapshot("automation-sources");
         Assert.True(ShowsPart("Pastor\nKick"));
         Assert.True(ShowsPart("Add roster columns and rows in Rosters"));
-        Assert.Equal("Kick", window.Modules.Fill("{FOH:3}"));
-        Assert.Equal("Pastor", window.Modules.Fill("{console:1}"));
+        Assert.Equal("Kick", window.Modules.Fill("{FOH:3}", null));
+        Assert.Equal("Pastor", window.Modules.Fill("{console:1}", null));
     }
 }

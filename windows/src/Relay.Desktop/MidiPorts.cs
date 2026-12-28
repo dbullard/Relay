@@ -34,6 +34,8 @@ public sealed class WindowsMidiPorts : IMidiPorts
     private const int BufferSize = 4096, BufferCount = 4;
     private const uint CallbackFunction = 0x30000, InData = 0x3C3, InLongData = 0x3C4, Done = 1;
 
+    // Timecode is sent from a thread of its own.
+    private readonly Lock gate = new();
     private readonly Dictionary<string, IntPtr> outputs = [];
     private readonly List<(IntPtr Header, IntPtr Data, IntPtr Output)> sending = [];
     private readonly List<Input> inputs = [];
@@ -93,11 +95,14 @@ public sealed class WindowsMidiPorts : IMidiPorts
         // Windows' built-in synth comes first in its list, but it's a sound player, not gear, so it's only used when chosen.
         var port = destination is { } id ? ports.FirstOrDefault(p => p.Id == id) : ports.FirstOrDefault(p => p.Name != Synth);
         if (port is null) return false;
-        FreeSent();
-        if (SendTo(port, ports, message)) return true;
-        // The device may have been unplugged and put back since it was opened.
-        CloseOutput(port.Name);
-        return SendTo(port, ports, message);
+        lock (gate)
+        {
+            FreeSent();
+            if (SendTo(port, ports, message)) return true;
+            // The device may have been unplugged and put back since it was opened.
+            CloseOutput(port.Name);
+            return SendTo(port, ports, message);
+        }
     }
 
     private bool SendTo(MidiPort port, IReadOnlyList<MidiPort> ports, byte[] message)
@@ -260,16 +265,14 @@ public sealed class WindowsMidiPorts : IMidiPorts
         foreach (var listener in listeners.ToList()) listener(inputs[index].Name, message, Stopwatch.GetElapsedTime(at));
     }
 
-    public static int LengthOf(byte status) => status switch
-    {
-        >= 0xF8 or 0xF6 => 1, 0xF1 or 0xF3 => 2, 0xF2 => 3, >= 0xF0 => 1, >= 0xC0 and < 0xE0 => 2, _ => 3,
-    };
+    public static int LengthOf(byte status) => Core.Midi.RtpMidi.LengthOf(status);
 
     public void Dispose()
     {
         listeners.Clear();
         CloseInputs();
-        foreach (string name in outputs.Keys.ToList()) CloseOutput(name);
+        lock (gate)
+            foreach (string name in outputs.Keys.ToList()) CloseOutput(name);
     }
 
     private sealed class Ending(Action end) : IDisposable

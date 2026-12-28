@@ -95,24 +95,27 @@ public sealed class GraphSources(SharedValueStore? values = null)
     /// Puts values into a tile's text: Shared Values, the board's variables, and channel names such as
     /// "{FOH:3}". What nothing answers to stays as it was typed.
     /// </summary>
-    public string RenderTile(string text, AutomationGraph? graph, DateTime now) => text.Contains('#') || text.Contains('{')
-        ? tileTokens.Replace(text, m => TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now) ?? m.Value) : text;
+    /// <param name="sharedTab">For a tab from another computer, its group. The variables there go before this computer's own.</param>
+    public string RenderTile(string text, AutomationGraph? graph, DateTime now, string? sharedTab = null) => text.Contains('#') || text.Contains('{')
+        ? tileTokens.Replace(text, m => TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now, sharedTab) ?? m.Value) : text;
 
     /// <summary>Puts values into a tile's text, each with the look of the token it takes the place of.</summary>
-    public void RenderTile(RichText text, AutomationGraph? graph, DateTime now)
+    public void RenderTile(RichText text, AutomationGraph? graph, DateTime now, string? sharedTab = null)
     {
         foreach (var m in tileTokens.Matches(text.Text).Reverse())
-            if (TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now) is { } value) text.Replace(m.Index, m.Length, value, text.FormatAt(m.Index));
+            if (TileValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value, graph, now, sharedTab) is { } value) text.Replace(m.Index, m.Length, value, text.FormatAt(m.Index));
     }
 
-    private string? TileValue(string token, AutomationGraph? graph, DateTime now)
+    private string? TileValue(string token, AutomationGraph? graph, DateTime now, string? sharedTab)
     {
         token = token.Trim();
         if (token.Length == 0) return null;
         if (ChannelName(token) is { } channel) return channel;
         string name = token.ToLowerInvariant();
         var variable = graph?.Variables.LastOrDefault(v => graph.Settings(v).Str("name")?.Trim().ToLowerInvariant() is { Length: > 0 } n && (n == name || "graph:" + n == name));
-        return variable is not null ? GraphValues.Variable(graph!, variable, now, this) : Values.Text(token) is { Length: > 0 } text ? text : null;
+        if (variable is not null) return GraphValues.Variable(graph!, variable, now, this);
+        string? there = sharedTab is null ? null : Values.Text($"synced_{sharedTab}_{ValueTokens.Inside(token)}");
+        return there is { Length: > 0 } ? there : Values.Text(token) is { Length: > 0 } here ? here : null;
     }
 
     private string? ChannelName(string token)

@@ -240,6 +240,7 @@ public sealed class FakeGear : HttpMessageHandler
                 }
                 return [Osc("/meters/1", blob)];
             }
+            if (!address.StartsWith("/ch/", StringComparison.Ordinal)) return [];
             int channel = int.Parse(address.AsSpan(4, 2));
             return address[7..] switch
             {

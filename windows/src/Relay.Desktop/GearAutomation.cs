@@ -118,8 +118,13 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 try
                 {
                     string sent = await WirelessSend.Send(key, settings, receiver, Gear.Network, Runtime.SendHttp, default);
-                    // The receiver may not be on a tile to say its new name itself.
-                    if (key == WirelessSend.Shure && WirelessSend.Kind(key, settings) == "setChannelName" && WirelessSend.Names(settings, receiver.Channels).Count(n => receiver.Hear(n.Channel, n.Name)) > 0) Connections.Put("devices", receiver);
+                    if (key == WirelessSend.Shure && WirelessSend.Kind(key, settings) == "setChannelName")
+                    {
+                        // The receiver may not be on a tile to say its new name itself.
+                        var named = WirelessSend.Names(settings, receiver.Channels);
+                        foreach (var (channel, name) in named) context.Batteries?.Names.MicNamed(receiver.Id, channel, name);
+                        if (named.Count(n => receiver.Hear(n.Channel, n.Name)) > 0) Connections.Put("devices", receiver);
+                    }
                     return (null, sent);
                 }
                 catch (GearException e) { return ($"{receiver.Name}: {e.Message}", ""); }
@@ -152,7 +157,12 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         var problems = plan.Midi.Select(m => m.Bytes is null ? $"Snapshot {m.Number} is outside 1–509" : Runtime.SendMidi(m.Bytes, m.Port) ? null : $"Couldn’t send {m.Text.ToLowerInvariant()} over MIDI: check the MIDI output").OfType<string>().ToList();
         if (plan.Commands.Count > 0)
         {
-            var result = await ConsoleCommands.Send(device, plan.Commands, Gear.Network, default, Connections.Secret(device.Id), Runtime.SendMidi);
+            // A channel with a mic's battery level in its name keeps it: "John" goes out as "John 80%".
+            var names = context.Batteries?.Names;
+            var commands = plan.Commands.Select(c => c is ConsoleCommand.ChannelName n && names is not null ? n with { Name = names.NameToSend(device.Id, n.Channel, n.Name) } : c).ToList();
+            var result = await ConsoleCommands.Send(device, commands, Gear.Network, default, Connections.Secret(device.Id), Runtime.SendMidi);
+            // Sending may have saved new battery names on it.
+            device = Connections.Device(device.Id) ?? device;
             if (result.NewCertificate is { } certificate)
             {
                 device.Json["consoleTLSCertificateSHA256"] = certificate;

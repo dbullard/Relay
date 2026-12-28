@@ -20,7 +20,7 @@ public sealed record ValueGroups(Func<string, string?> Device, Func<string, int,
 {
     public static readonly (string Id, string Title)[] Categories =
     [
-        ("computers", "From Linked Computers"), ("clock", "Clock"), ("integrations", "Integrations"), ("planningCenter", "Planning Center"), ("consoles", "Consoles"),
+        ("syncedData", "From Shared Tabs"), ("clock", "Clock"), ("computers", "From Linked Computers"), ("integrations", "Integrations"), ("planningCenter", "Planning Center"), ("consoles", "Consoles"),
         ("proPresenter", "ProPresenter"), ("transcription", "Transcription"), ("rosters", "Rosters"), ("wireless", "Wireless"), ("osc", "OSC"), ("automation", "Automation"),
         ("computed", "Computed"), ("manual", "Manual"),
     ];
@@ -36,12 +36,30 @@ public sealed record ValueGroups(Func<string, string?> Device, Func<string, int,
         "bpm", "ccli", "sequence", "notes", "is_header", "person", "position", "team", "status", "service_times",
     ];
 
+    /// <summary>What a value comes from, as linked computers call it.</summary>
+    public static string Kind(ValueBinding binding) => binding switch
+    {
+        ValueBinding.Computed => "computed", ValueBinding.Wireless => "wireless", ValueBinding.Osc => "osc", ValueBinding.Trigger => "automation", ValueBinding.Linked linked => linked.Kind,
+        ValueBinding.System system => system.Key.Split(':')[0] switch
+        {
+            "clock" => "clock", "computer" => "computers", "integration" => "integrations", "planningcenter" => "planningCenter", "roster" => "rosters", "propresenter" => "proPresenter",
+            "transcription" => "transcription", "console" => "consoles", _ => "other",
+        },
+        _ => "manual",
+    };
+
+    private static string KindTitle(string kind) => kind switch
+    {
+        "computers" => "Computers", "people" => "People", _ => Categories.FirstOrDefault(c => c.Id == kind && kind != "syncedData").Title ?? "Other",
+    };
+
     public static string Category(SharedValue value) => value.Binding switch
     {
+        ValueBinding.Linked linked => linked.IsForTab ? "syncedData" : "computers",
         ValueBinding.Computed => "computed", ValueBinding.Wireless => "wireless", ValueBinding.Osc => "osc", ValueBinding.Trigger => "automation",
         ValueBinding.System system => system.Key.Split(':')[0] switch
         {
-            "clock" => "clock", "computer" => "computers", "planningcenter" => "planningCenter", "roster" => "rosters", "propresenter" => "proPresenter",
+            "clock" => "clock", "computer" => "syncedData", "planningcenter" => "planningCenter", "roster" => "rosters", "propresenter" => "proPresenter",
             "transcription" => "transcription", "console" => "consoles", _ => "integrations",
         },
         _ => "manual",
@@ -55,12 +73,14 @@ public sealed record ValueGroups(Func<string, string?> Device, Func<string, int,
         ValueBinding.Computed computed => $"Computed: {computed.Expression}",
         ValueBinding.Wireless w => $"{Device(w.DeviceId) ?? (w.IsShure ? "Shure" : "Sennheiser")} CH {w.Channel} {Field(w.Field)}",
         ValueBinding.Osc osc => $"OSC {osc.Address}", ValueBinding.Trigger => "Automation",
-        ValueBinding.System => Categories.First(c => c.Id == Category(value)).Title.Replace("From Linked Computers", "Linked computer"),
+        ValueBinding.Linked linked => linked.Tab is { } tab ? $"{tab} • {linked.Computer}" : linked.Computer,
+        ValueBinding.System => Categories.First(c => c.Id == Category(value)).Title.Replace("From Shared Tabs", "Linked computer"),
         _ => "Manual",
     };
 
     private static string[] Words(SharedValue value) => value.Binding switch
     {
+        ValueBinding.Linked linked => ["linked", "computer", .. KindTitle(linked.Kind).ToLowerInvariant().Split(' ')],
         ValueBinding.Computed => ["computed", "formula", "expression"], ValueBinding.Osc => ["osc"], ValueBinding.Trigger => ["automation", "trigger"],
         ValueBinding.Wireless w => [w.IsShure ? "shure" : "sennheiser", "wireless", "mic", .. Field(w.Field).ToLowerInvariant().Split(' ')],
         ValueBinding.System system => system.Key.Split(':')[0] switch
@@ -104,8 +124,13 @@ public sealed record ValueGroups(Func<string, string?> Device, Func<string, int,
                     .Select(v => new ValueGroup.Row(v, $"{consoleTypes.GetValueOrDefault(Part(v, 2), Part(v, 2))} {Part(v, 3)}"))], []))),
             "planningCenter" => Sorted(all.GroupBy(v => Part(v, 1)).Select(t => new ValueGroup($"pco:{t.Key}", Tab(t.Key) ?? $"Tab {Short(t.Key)}", [],
                 [.. Plan(t.Key, "", "Plan Details", t), .. Plan(t.Key, "live", "Live", t), .. Plan(t.Key, "rundown", "Rundown Items", t), .. Plan(t.Key, "assignment", "Team Assignments", t)]))),
-            _ => all.Count == 0 ? [] : [new("", "", [.. all.Select(v => new ValueGroup.Row(v, v.Name))], [])],
+            "computers" or "syncedData" => [.. All(all.Where(v => v.Binding is not ValueBinding.Linked)), .. Sorted(all.Where(v => v.Binding is ValueBinding.Linked).Select(v => (Value: v, From: (ValueBinding.Linked)v.Binding))
+                .GroupBy(v => v.From.IsForTab ? v.From.Computer : v.From.Source).Select(c => new ValueGroup($"{category}:{c.Key}", c.First().From.Computer, [], Sorted(c.GroupBy(v => v.From.Kind)
+                    .Select(k => new ValueGroup($"{category}:{c.Key}:{k.Key}", KindTitle(k.Key), [.. k.OrderBy(v => v.From.Name, StringComparer.CurrentCultureIgnoreCase).Select(v => new ValueGroup.Row(v.Value, v.From.Name))], []))))))],
+            _ => All(all),
         };
+
+        static IReadOnlyList<ValueGroup> All(IEnumerable<SharedValue> some) => some.Select(v => new ValueGroup.Row(v, v.Name)).ToList() is { Count: > 0 } rows ? [new("", "", rows, [])] : [];
     }
 
     private static string FieldOf(SharedValue value) => ((ValueBinding.Wireless)value.Binding).Field;

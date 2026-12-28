@@ -43,6 +43,8 @@ public sealed class Gear
     public Shared<SennheiserReceiver.Key, SennheiserReceiver> Sennheiser { get; }
     public Shared<Endpoint, KlangProcessor> Klang { get; }
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
+    /// <summary>A console said what an input is called: its address, its model, the input and the name.</summary>
+    public event Action<Endpoint, string, int, string>? ConsoleNameRead;
     public Shared<Endpoint, ShureCharger> Chargers { get; }
     public CompanionQueue CompanionQueue { get; }
     public SmartLights Lights { get; }
@@ -92,7 +94,12 @@ public sealed class Gear
             ShowAlerts(alerts, sound);
         });
         var lines = new DigicoLines(Network);
-        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines));
+        Consoles = new(k =>
+        {
+            var source = ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines);
+            source.NameRead += (input, name) => ConsoleNameRead?.Invoke(k.Endpoint, k.Model, input, name);
+            return source;
+        });
         Sharing = new(Connections, Network, lines) { KeepAwake = keepAwake ?? Awake.Keep };
         Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
         SplLogging = new(Connections, Inputs, logFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Relay", "SPL Logs"), () => Network.Now());
@@ -131,7 +138,12 @@ public sealed class Gear
 
     /// <summary>Null for a device that isn't on the network, or has no address yet.</summary>
     public Shared<(Endpoint, string?, int), ShureReceiver>.Lease? HoldShure(DeviceProfile device) =>
-        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model?.OnNetwork != false ? Shure.Hold((device.Endpoint with { Port = 2202 }, device.Model?.Id, device.Channels)) : null;
+        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model?.OnNetwork != false ? Shure.Hold(ShureKey(device)) : null;
+
+    private static (Endpoint, string?, int) ShureKey(DeviceProfile device) => (device.Endpoint with { Port = 2202 }, device.Model?.Id, device.Channels);
+
+    /// <summary>The connection to a receiver if something has it open.</summary>
+    public ShureReceiver? RunningShure(DeviceProfile device) => Shure.Peek(ShureKey(device));
 
     public Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease? HoldSennheiser(DeviceProfile device) =>
         device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model is { OnNetwork: true } model

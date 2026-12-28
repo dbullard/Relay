@@ -26,6 +26,9 @@ public sealed class ModuleContext
     /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
     public Gear Gear { get; set; } = null!;
 
+    /// <summary>Battery levels in console channel names. The window sets it.</summary>
+    public Batteries Batteries { get; set; } = null!;
+
     /// <summary>Spotify, Apple Music and YouTube. The window sets it before anything is drawn.</summary>
     public Online Online { get; set; } = null!;
 
@@ -78,8 +81,13 @@ public sealed class ModuleContext
     public LinkService? Link { get; set; }
     public LinkStore LinkStore { get; init; } = new(null);
 
+    /// <summary>Where shared timecode listens. Tests keep it inside this computer.</summary>
+    public System.Net.IPAddress? ShareOn { get; init; }
+
     /// <summary>Pictures that came with another computer's tab, by their id.</summary>
     public Func<string?, string?> SharedPicture { get; set; } = _ => null;
+    /// <summary>Where those are kept. The window sets it.</summary>
+    public SharedFiles? SharedFiles { get; set; }
     /// <summary>Goes up when one arrives, so tiles waiting for it are drawn again.</summary>
     public int PicturesVersion { get; set; }
 
@@ -102,14 +110,22 @@ public sealed class ModuleContext
 
     /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
     public IMidiPorts? Midi { get; init; }
+    /// <summary>Those and network MIDI. The window sets it before anything is drawn.</summary>
+    public NetworkMidiPorts NetworkMidi { get; set; } = null!;
+    /// <summary>Looks for network MIDI on other computers. Null for the real search; tests set their own.</summary>
+    public Func<Relay.Core.IServiceBrowser>? FindNetworkMidi { get; init; }
     public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
 
     /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>
     public Func<byte[], int?, bool> SendMidi { get; set; } = (_, _) => false;
 
-    /// <summary>Timecode from MIDI and from sound, shared by every tile that reads the same one.</summary>
-    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear);
+    /// <summary>Timecode from MIDI, from sound and from other computers, shared by every tile that reads the same one.</summary>
+    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear, Link);
     private Timecodes? timecodes;
+
+    /// <summary>Timecode this computer gives to linked ones, and sends over MIDI. The window sets them before anything is drawn.</summary>
+    public TimecodeShare? TimecodeShare { get; set; }
+    public TimecodeOut? TimecodeOut { get; set; }
 
     /// <summary>The DAWs that DAW Transport tiles are connected to.</summary>
     public DawTransports Daws { get; }
@@ -121,10 +137,12 @@ public sealed class ModuleContext
     public HashSet<string> OpenTiles { get; } = [];
 
     /// <summary>Puts live values into a tile's text.</summary>
-    public void Fill(RichText text) => Automations?.Runtime.Sources.RenderTile(text, Automations.Session.Board, Now());
+    public void Fill(RichText text, TabModel? tab) => Automations?.Runtime.Sources.RenderTile(text, Automations.Session.Board, Now(), HostGroup(tab));
 
     /// <summary>The same for plain text.</summary>
-    public string Fill(string text) => Automations is null ? text : Automations.Runtime.Sources.RenderTile(text, Automations.Session.Board, Now());
+    public string Fill(string text, TabModel? tab) => Automations is null ? text : Automations.Runtime.Sources.RenderTile(text, Automations.Session.Board, Now(), HostGroup(tab));
+
+    private static string? HostGroup(TabModel? tab) => tab is null || SharedTab.IsOwner(tab.Json) ? null : SharedTab.Group(tab.Json);
 
     public ModuleContext()
     {
@@ -189,8 +207,8 @@ public static class ModuleViews
     public static Control Create(ModuleModel module, TileModel tile, TabModel tab, ModuleContext context) => module.Type switch
     {
         "time" => new TimeView(module, tile, context),
-        "text" => new TextNoteView(() => TextNote(module, tile, context), RichText.Read(module.Settings["content"]).Text + module.Settings.Str("header"), context),
-        "person" => Person(PersonCard.From(module, tab), tile),
+        "text" => new TextNoteView(() => TextNote(module, tile, tab, context), RichText.Read(module.Settings["content"]).Text + module.Settings.Str("header"), tab, context),
+        "person" => new PersonPhotoView(module, tile, tab, context) { Front = Person(PersonCard.From(module, tab), tile) },
         "image" => Picture(module, tab, context),
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),
@@ -258,15 +276,15 @@ public static class ModuleViews
         };
     }
 
-    private static Control TextNote(ModuleModel module, TileModel tile, ModuleContext context)
+    private static Control TextNote(ModuleModel module, TileModel tile, TabModel? tab, ModuleContext context)
     {
         var settings = module.Settings;
-        var body = RichTexts.Block(settings, tile, context.Fill);
+        var body = RichTexts.Block(settings, tile, text => context.Fill(text, tab));
         var justify = RichTexts.Paragraphs(settings, tile).Justify;
         var panel = new DockPanel { Margin = new(10, 6), LastChildFill = true };
         if (settings.Str("header")?.Trim() is { Length: > 0 } header)
         {
-            var title = OnBlack.Text(TextStyle.Capitalize(context.Fill(header), tile.TextCapitalization), 12, 600, Brushes.White);
+            var title = OnBlack.Text(TextStyle.Capitalize(context.Fill(header, tab), tile.TextCapitalization), 12, 600, Brushes.White);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             var chip = new Border
             {
@@ -489,19 +507,20 @@ public sealed class TextNoteView : Decorator
 {
     private readonly Func<Control> draw;
     private readonly string text;
+    private readonly TabModel? tab;
     private readonly ModuleContext context;
     private string shown = "";
 
-    public TextNoteView(Func<Control> draw, string text, ModuleContext context)
+    public TextNoteView(Func<Control> draw, string text, TabModel? tab, ModuleContext context)
     {
-        (this.draw, this.text, this.context) = (draw, text, context);
-        shown = context.Fill(text);
+        (this.draw, this.text, this.tab, this.context) = (draw, text, tab, context);
+        shown = context.Fill(text, tab);
         Child = draw();
     }
 
     private void Refresh()
     {
-        string now = context.Fill(text);
+        string now = context.Fill(text, tab);
         if (now == shown) return;
         shown = now;
         Child = draw();

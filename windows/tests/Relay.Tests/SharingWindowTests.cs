@@ -49,6 +49,54 @@ public sealed partial class WindowTests
     }
 
     [AvaloniaFact]
+    public async Task A_person_tile_shows_the_photo_from_the_macs_folder()
+    {
+        using var mac = new TestComputer(network, "Stage Mac");
+        mac.Session.AddTile(null, ModuleModel.CreatePerson("Ann", "Lee", "Vocals"));
+        mac.Session.EditTile("Size", t => t.Json["size"] = Relay.Core.Json.Pair(420, 420));
+        mac.Session.SelectTile(null);
+        mac.Session.RenameTab("Stage");
+        mac.Sharing.Share(0);
+        string photo = Path.Combine(mac.Folder, "Ann Lee.png");
+        SaveStripes(photo);
+        List<string> asked = [];
+        mac.Link.PersonPhoto = name =>
+        {
+            asked.Add(name);
+            return name == "Ann Lee.png" ? photo : null;
+        };
+        Sharing.Start();
+        window.New(1920, 1080);
+        await Until(() => Sharing.Nearby.Count == 1);
+        _ = Sharing.Link(mac.Id, "connect");
+        await Until(() => mac.Link.Requests.Count == 1);
+        mac.Link.Approve(mac.Link.Requests[0].RequestId);
+        await Until(() => Sharing.IsLinked(mac.Id) && Sharing.SharedBy(mac.Id).Count == 1 && Shows("Other Computers"));
+        Settle();
+        Choose(OthersMenu(), "Edit “Stage” Together");
+        Image? Photo() => window.GetVisualDescendants().OfType<PersonPhotoView>().SelectMany(v => v.GetVisualDescendants()).OfType<Image>().FirstOrDefault(i => i.IsEffectivelyVisible && i.Source is not null);
+        await Until(() => Photo() is not null);
+        Session.SelectTile(Session.Tab!.Tiles.First().Id);
+        OpenSidebar();
+        Snapshot("person-photo-shared");
+        int before = asked.Count;
+        Session.EditTile("Rename", t => t.Name = "Singer");
+        await Until(() => Photo() is not null);
+        Assert.Equal(before, asked.Count);
+        Click(Find<ToggleButton>("Show photo background"));
+        await Until(() => Photo() is null);
+    }
+
+    private static void SaveStripes(string path)
+    {
+        var picture = new RenderTargetBitmap(new(300, 400));
+        using (var draw = picture.CreateDrawingContext())
+            for (int i = 0; i < 8; i++) draw.FillRectangle(i % 2 == 0 ? Avalonia.Media.Brushes.SteelBlue : Avalonia.Media.Brushes.Tomato, new(0, i * 50, 300, 50));
+        using var file = File.Create(path);
+        picture.Save(file, new PngBitmapEncoderOptions());
+    }
+
+    [AvaloniaFact]
     public async Task Links_a_mac_and_edits_its_tab_together()
     {
         using var mac = new TestComputer(network, "Stage Mac");
@@ -66,7 +114,7 @@ public sealed partial class WindowTests
         await Until(() => mac.Link.Requests.Count == 1 && Shows(mac.Link.Requests[0].Code));
         Snapshot("linked-computers-waiting");
         mac.Link.Approve(mac.Link.Requests[0].RequestId);
-        await Until(() => ShowsPart("Connected · 1 tab to edit together"));
+        await Until(() => ShowsPart("Connected · sharing everything · 1 tab to edit together"));
         Snapshot("linked-computers-linked");
         Click(WithText("Done"));
 
@@ -128,6 +176,13 @@ public sealed partial class WindowTests
         Click(Named("Stage Mac Sends"));
         Settle();
         Snapshot("runner-other");
+
+        mac.Session.EditBoard("x", g => g.Add("utility.toggle", 0, 0));
+        await Until(() => Shows("Differs on Stage Mac"));
+        Click(Named("Differs on Stage Mac"));
+        Snapshot("runner-different");
+        mac.Session.Undo();
+        await Until(() => Shows("Stage Mac Sends"));
 
         mac.Link.HoldAsked = (_, _) => false;
         window.Modules.Automations.Runtime.SetHeld(true);

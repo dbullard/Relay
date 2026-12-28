@@ -144,6 +144,7 @@ final class WindowsSharingContractTests: XCTestCase {
             universalGraph: read(DashboardGraph.self, dashboard["universalGraph"]))
         let parts = AutomationDashboardIdentity.parts(tabs: merged.tabs, universalGraph: merged.universalGraph)
         XCTAssertEqual(AutomationDashboardIdentity.dashboardID(of: parts), id)
+        XCTAssertEqual(AutomationDashboardIdentity.fingerprint(of: parts), try XCTUnwrap(sent["fingerprint"] as? String))
 
         let claim = AutomationRunnerClaim(epoch: 3, since: 1_766_635_200.125)
         XCTAssertEqual(AutomationRunnerTXT.decodeClaim(sent["claim"] as? String), claim)
@@ -166,6 +167,32 @@ final class WindowsSharingContractTests: XCTestCase {
             return XCTFail("a linked PC should show as connected")
         }
         XCTAssertTrue(Set(LANSharedTabsService.triggerHandOffFeatures).isSubset(of: report.features))
+    }
+
+    func testReadsAWindowsPCsVariablesAndBatteryNames() throws {
+        let sent = try fixture("sharing-from-windows")
+        guard case .connected(let report) = PeerHealth.from(statusCode: 200, body: try data(sent["health"])) else {
+            return XCTFail("a linked PC should show as connected")
+        }
+        XCTAssertTrue(report.sharesVariablesWithYou)
+        XCTAssertTrue(Set(["variables", "batteryNames", "timecode"]).isSubset(of: report.features))
+
+        let variable = try XCTUnwrap(read([LinkedDeviceVariable].self, sent["linkedVariables"]).first)
+        XCTAssertEqual(variable.name, "song")
+
+        let share = try XCTUnwrap(read([ConsoleBatteryNameShare].self, sent["batteryNames"]).first)
+        let console = ExternalDeviceConfig(name: "Desk", kind: .audioConsole, host: "10.0.0.31", port: 10023)
+        let receiver = ExternalDeviceConfig(name: "Mics", kind: .shureWireless, host: "10.0.0.20", port: 2202)
+        XCTAssertEqual(share.consoleKey, console.batteryShareKey)
+        let settings = share.settings(replacing: nil, devices: [console, receiver])
+        XCTAssertTrue(settings.isEnabled)
+        XCTAssertEqual(settings.nameLengthOverride, 10)
+        XCTAssertEqual(settings.mappings.map(\.baseName), ["Wes"])
+        XCTAssertEqual(settings.mappings.map(\.consoleChannel), [5])
+        XCTAssertEqual(settings.mappings.map(\.shureDeviceID), [receiver.id])
+        XCTAssertEqual(settings.mappings.map(\.linkedByName), [true])
+        XCTAssertEqual(settings.removedPairs, ["6#\(receiver.id.uuidString)#3"])
+        XCTAssertLessThan(abs(share.updatedAt.timeIntervalSince(Date(timeIntervalSince1970: 1_796_569_200))), 1, "counted from 2001")
     }
 
     func testWhatTheWindowsTestsReadIsWhatAMacSends() throws {

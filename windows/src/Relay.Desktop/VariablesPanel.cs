@@ -19,7 +19,7 @@ public sealed class VariablesPanel : UserControl
 {
     private static readonly Dictionary<string, string> icons = new()
     {
-        [""] = Icons.Grid, ["computers"] = Icons.Monitor, ["clock"] = Icons.Clock, ["integrations"] = Icons.Tools, ["planningCenter"] = Icons.Calendar, ["consoles"] = Icons.Sliders,
+        [""] = Icons.Grid, ["syncedData"] = Icons.Refresh, ["computers"] = Icons.Monitor, ["clock"] = Icons.Clock, ["integrations"] = Icons.Tools, ["planningCenter"] = Icons.Calendar, ["consoles"] = Icons.Sliders,
         ["proPresenter"] = Icons.PlaySquare, ["transcription"] = Icons.Captions, ["rosters"] = Icons.Table, ["wireless"] = Icons.Wireless, ["osc"] = Icons.Wave,
         ["automation"] = NodeIcons.Bolt, ["computed"] = NodeIcons.Equal, ["manual"] = Icons.Pencil,
     };
@@ -95,13 +95,13 @@ public sealed class VariablesPanel : UserControl
         else foreach (var update in live) update();
     }
 
-    private string Listed() => $"{store.Membership}|{string.Join('|', store.RecentOsc.Select(o => o.Address))}|{string.Join('|', store.RecentTriggers.Select(t => t.TriggerId + t.Field))}";
+    private string Listed() => $"{store.Membership}|{string.Join('|', store.AllLinked().Select(v => v.Name))}|{string.Join('|', store.RecentOsc.Select(o => o.Address))}|{string.Join('|', store.RecentTriggers.Select(t => t.TriggerId + t.Field))}";
 
     private void Refresh()
     {
         listed = Listed();
         live.Clear();
-        var found = store.Values.Where(v => groups.Matches(v, query)).GroupBy(ValueGroups.Category).ToDictionary(g => g.Key, g => g.ToList());
+        var found = store.Values.Concat(store.AllLinked()).Where(v => groups.Matches(v, query)).GroupBy(ValueGroups.Category).ToDictionary(g => g.Key, g => g.ToList());
         side.Children.Clear();
         side.Children.Add(Place("", "All Variables", found.Values.Sum(v => v.Count)));
         var label = Ui.Text("Categories", 11, 600, Ui.Secondary);
@@ -178,6 +178,7 @@ public sealed class VariablesPanel : UserControl
     private Border Row(ValueGroup.Row row, bool showsToken)
     {
         var value = row.Value;
+        bool isLinked = value.Binding is ValueBinding.Linked;
         var name = Ui.Wrapped(row.Label, 13, Ui.Primary);
         name.FontWeight = FontWeight.SemiBold;
         var now = Ui.Text("", 12, 400, Ui.Secondary);
@@ -188,8 +189,10 @@ public sealed class VariablesPanel : UserControl
         words.Children.Add(caption);
         void Update()
         {
+            // One from another computer is a new object each time it comes in.
+            if (isLinked) value = store.Linked(row.Value.Name) ?? value;
             now.Text = value.Display.Length > 0 ? value.Display.ReplaceLineEndings(" ") : "—";
-            string text = $"{(value.IsSuggested ? "Suggested" : "Custom")} • {groups.Source(value)} • {Status(value)}";
+            string text = $"{(isLinked ? "" : value.IsSuggested ? "Suggested • " : "Custom • ")}{groups.Source(value)} • {Status(value)}";
             if (caption.Text != text) caption.Text = text;
             caption.Foreground = value.Status == ValueStatus.Live ? Ui.Secondary : Ui.Orange;
         }
@@ -202,7 +205,7 @@ public sealed class VariablesPanel : UserControl
         List<(string, Action)> choices = [];
         if (value.Binding is ValueBinding.Manual) choices.Add(("Edit Value", () => EditValue(value)));
         if (value.Binding is ValueBinding.System { Key: "clock:date" or "clock:time" } clock) choices.Add(("Format Date and Time", () => FormatClock(value, clock.Key)));
-        if (!value.IsSuggested) choices.Add(("Delete Variable", () => Delete(value)));
+        if (!value.IsSuggested && !isLinked) choices.Add(("Delete Variable", () => Delete(value)));
         var menu = new ContextMenu { Items = { Item("Copy Token", () => Copy(value)) } };
         foreach (var (title, run) in choices) menu.Items.Add(Item(title, run));
         Control content = use;

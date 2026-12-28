@@ -63,6 +63,17 @@ public sealed class SharedValueStore
     /// <summary>Values from linked computers, by name. Asked when this computer has none of that name.</summary>
     public Func<string, SharedValue?> Linked { get; set; } = _ => null;
 
+    /// <summary>All of those, for the Variables window.</summary>
+    public Func<IEnumerable<SharedValue>> AllLinked { get; set; } = () => [];
+
+    /// <summary>A value from a linked computer changed, came or went.</summary>
+    public void LinkedChanged()
+    {
+        Compute();
+        changed = true;
+        Tell();
+    }
+
     /// <summary>Whether a wireless receiver is being followed. Relay hangs up outside Live Mode, which isn't the receiver dropping.</summary>
     public Func<string, bool> IsFollowed { get; set; } = _ => true;
 
@@ -93,6 +104,7 @@ public sealed class SharedValueStore
         {
             case ValueBinding.Manual: return Freshness.Current;
             case ValueBinding.Osc or ValueBinding.Trigger: return isLive ? Freshness.Current : value.Status == ValueStatus.Stale ? Freshness.Quiet : Freshness.OutOfDate;
+            case ValueBinding.Linked { Kind: "osc" or "automation" } when value.Status == ValueStatus.Stale: return Freshness.Quiet;
             case ValueBinding.Wireless { Field: "connected" } wireless when isLive && value.Payload?.AsBoolean == false:
                 return IsFollowed(wireless.DeviceId) ? Freshness.Current : Freshness.OutOfDate;
             case ValueBinding.Computed computed when isLive:

@@ -69,6 +69,13 @@ public abstract record ValueBinding
     /// <param name="Field">"text", "number", "boolean" or "data".</param>
     public sealed record Trigger(string TriggerId, string Field, ValueType Type) : ValueBinding;
 
+    /// <summary>From a linked computer, or from the one that shares a tab. Never saved.</summary>
+    /// <param name="Source">The computer's id, or the shared tab's.</param>
+    /// <param name="Tab">The shared tab's name.</param>
+    /// <param name="Name">What the value is called there.</param>
+    /// <param name="Kind">What it comes from there, in the Mac's words.</param>
+    public sealed record Linked(string Source, bool IsForTab, string Computer, string? Tab, string Name, string Kind) : ValueBinding;
+
     public static readonly string[] WirelessFields = ["batteryPercent", "rf", "audio", "connected"];
 
     public static string TypeName(ValueType type) => type.ToString().ToLowerInvariant();
@@ -149,18 +156,36 @@ public sealed class SharedValue
         }
     }
 
+    /// <summary>What linked computers get of a value: what it is now, and nothing about how it's read.</summary>
+    public SourceVariable ForOthers() => new(
+        new(Id, Name, Payload?.ToJson(), StatusName(Status), UpdatedAt is { } at ? Automation.GraphValues.SwiftDate(at) : null, ValueGroups.Kind(Binding)),
+        (Binding as ValueBinding.System)?.Key, (Binding as ValueBinding.Computed)?.Expression);
+
+    public static SharedValue From(LinkedVariableEntry entry)
+    {
+        var payload = ValuePayload.From(entry.Value.Payload);
+        return new()
+        {
+            Id = $"{entry.From}:{entry.Value.Id}", Name = entry.Token, Payload = payload,
+            Binding = new ValueBinding.Linked(entry.From, entry.IsForTab, entry.DeviceName, entry.TabName, entry.Value.Name, entry.Value.Kind ?? "other"),
+            Status = payload is null ? ValueStatus.NeverReceived : StatusNamed(entry.Status), UpdatedAt = Date(entry.Value.UpdatedAt),
+        };
+    }
+
+    private static DateTime? Date(double? seconds) => seconds is > -6e10 and < 2e11 ? new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds.Value).ToLocalTime() : null;
+    private static ValueStatus StatusNamed(string? name) => name switch { "live" => ValueStatus.Live, "stale" => ValueStatus.Stale, "disconnected" => ValueStatus.Disconnected, _ => ValueStatus.NeverReceived };
     private static string StatusName(ValueStatus status) => status == ValueStatus.NeverReceived ? "neverReceived" : status.ToString().ToLowerInvariant();
 
     public static SharedValue? From(JsonObject json)
     {
         if (json.Str("id") is not { } id || json.Str("name") is not { Length: > 0 } name || ValueBinding.From(json.Obj("binding")) is not { } binding) return null;
         var payload = ValuePayload.From(json.Obj("payload"));
-        var status = json.Str("status") switch { "live" => ValueStatus.Live, "stale" => ValueStatus.Stale, "disconnected" => ValueStatus.Disconnected, _ => ValueStatus.NeverReceived };
+        var status = StatusNamed(json.Str("status"));
         return new()
         {
             Id = id, Name = name, Binding = binding, Payload = payload, IsSuggested = json.Str("origin") == "suggested",
             Status = payload is null ? ValueStatus.NeverReceived : status == ValueStatus.Live && binding is not ValueBinding.Manual ? ValueStatus.Stale : status,
-            UpdatedAt = json.Num("lastUpdatedAt") is { } seconds and > -6e10 and < 2e11 ? new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds).ToLocalTime() : null,
+            UpdatedAt = Date(json.Num("lastUpdatedAt")),
         };
     }
 

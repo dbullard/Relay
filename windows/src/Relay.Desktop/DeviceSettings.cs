@@ -9,12 +9,12 @@ using Relay.Core.Gear;
 namespace Relay.Desktop;
 
 /// <summary>Settings › External Devices: the mixers and wireless receivers on this computer's list.</summary>
-public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : ConnectionsPage<DeviceProfile>(gear)
+public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi, Batteries? batteries) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
 
     /// <summary>Only adds one device, and then says it's done.</summary>
-    public DeviceSettingsPage(Gear gear, IMidiPorts midi, Action done) : this(gear, midi)
+    public DeviceSettingsPage(Gear gear, IMidiPorts midi, Action done) : this(gear, midi, (Batteries?)null)
     {
         Done = done;
         Edit(New(), true);
@@ -43,6 +43,7 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
     private string? password;
     private bool? sendsSnippets;
     private string? drawn;
+    private BatteryNamesCard? card;
 
     protected override string Kind => "devices";
     protected override string Title => "External Devices";
@@ -100,6 +101,21 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
             case DeviceProfile.Console when Gear.HoldMeters(item) is { } held:
                 using (held.Lease) await Answer(() => held.Source.Frame is not null, () => held.Source.Failure);
                 return;
+            case DeviceProfile.Console when ConsoleNames.CanRead(item):
+                bool heard = false;
+                using (var stop = new CancellationTokenSource())
+                {
+                    _ = ConsoleNames.Read(item, Gear.Network, (_, _) =>
+                    {
+                        heard = true;
+                        stop.Cancel();
+                    }, stop.Token);
+                    try { await Answer(() => heard, () => null); }
+                    finally { stop.Cancel(); }
+                }
+                return;
+            case DeviceProfile.Console when item.NameLimit() is not null:
+                throw new GearException("Relay only sends to this one, so it can't tell whether it's there.");
             default:
                 throw new GearException("Pick its model so Relay knows how to talk to it.");
         }
@@ -364,8 +380,21 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
         yield return Note("Which console on the Vista network takes the commands, such as EX1.");
     }
 
+    /// <summary>One card for as long as the console is open here, so drawing the fields again doesn't lose its Undo.</summary>
+    protected override Control? Beside(DeviceProfile item)
+    {
+        if (Gear.Connections.Device(item.Id)?.NameLimit() is null) return null;
+        if (batteries is null) return null;
+        if (card?.ConsoleId != item.Id) card = new(item.Id, Gear, batteries);
+        (card.Parent as Panel)?.Children.Remove(card);
+        return card;
+    }
+
     protected override void Saved(DeviceProfile item)
     {
+        // The card saves by itself, so the copy being edited has these as they were.
+        if (Gear.Connections.Device(item.Id)?.Json.Obj("batteryNames") is { } names) item.Json["batteryNames"] = names.DeepClone();
+        if (Gear.Connections.Device(item.Id)?.Json.Str("consoleTLSCertificateSHA256") is { } certificate) item.Json["consoleTLSCertificateSHA256"] = certificate;
         untrusted.Remove(item.Id);
         if (sendsSnippets is { } snippets) Gear.Connections.EditSettings(GearAutomation.SnippetMode, all => all[item.Id] = snippets ? "snippets" : "cues");
         if (password is not null && item.Kind is DeviceProfile.Sennheiser or DeviceProfile.Console) Gear.Connections.SetSecret(item.Id, password);

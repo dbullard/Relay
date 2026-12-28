@@ -64,13 +64,13 @@ public sealed partial class WindowTests : IDisposable
         window = new MainWindow(settings, new ModuleContext
         {
             ValuesPath = null, LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, FindNetworkMidi = () => networkMidi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
             Web = new() { Create = NewPage },
-            Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
+            ShareOn = System.Net.IPAddress.Loopback, Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
                 new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models), on => awake = on), Online = online,
         }) { Width = 1280, Height = 800 };
         if (Environment.GetEnvironmentVariable("RELAY_APPEARANCE") is { Length: > 0 } look) ((App)Application.Current!).Show(look);

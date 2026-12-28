@@ -14,7 +14,7 @@ public static class RunnerBadge
 {
     private const string Warning = "M 12 3 L 22 20 H 2 Z M 12 9 V 14 M 12 17 V 17.5";
 
-    private sealed record Look(string Label, string Title, string[] Text, IBrush Color, string Icon, bool CanRunHere);
+    private sealed record Look(string Label, string Title, string[] Text, IBrush Color, string Icon, bool CanRunHere, bool CanSeparate = false);
 
     public static Button? For(AutomationRunner runner, bool isLive)
     {
@@ -28,6 +28,17 @@ public static class RunnerBadge
         var flyout = new Flyout { Placement = PlacementMode.Bottom };
         var body = Ui.Column(10, Ui.Text(look.Title, 14, 700));
         foreach (string text in look.Text) body.Children.Add(Ui.Wrapped(text, 12.5));
+        // One above the other: side by side they don’t fit. The file can’t change in Live Mode.
+        if (look.CanSeparate)
+        {
+            var separate = Ui.Plain("Make This a Separate Dashboard", () =>
+            {
+                flyout.Hide();
+                runner.MakeSeparate();
+            });
+            separate.HorizontalAlignment = HorizontalAlignment.Right;
+            body.Children.Add(separate);
+        }
         if (look.CanRunHere)
         {
             var run = Ui.Prominent("Run Automations Here", () =>
@@ -45,6 +56,15 @@ public static class RunnerBadge
 
     private static Look? Describe(AutomationRunner runner, bool isLive)
     {
+        if (runner is { State: not RunnerState.Looking, DifferentOn: { Count: > 0 } differ })
+        {
+            bool one = differ.Count == 1, here = runner.State == RunnerState.RunsHere;
+            string copies = SharingWording.Names(differ);
+            return new($"Differs on {differ[0]}", $"Different Version on {copies}",
+                [$"{copies} {(one ? "has" : "have")} this dashboard open, but {(one ? "its" : "their")} automations differ from this computer’s: nodes were added, removed or rewired since the copy. {(here ? $"This computer runs the automations and {copies} {(one ? "holds" : "hold")}" : $"{runner.Runner!.Name} runs the automations and this computer holds")}, so nothing goes out twice, but only one version’s automations run.",
+                    "If they’re meant to be different dashboards, make this one separate and each computer runs its own. If not, open the same version on both."],
+                Ui.Orange, Warning, !here, !isLive);
+        }
         switch (runner.State)
         {
             case RunnerState.HeldBy when runner.TriggerProblem is { } problem:
@@ -63,7 +83,7 @@ public static class RunnerBadge
                     ["Relay is checking whether a linked computer already sends this dashboard’s automations, so nothing goes out twice. This computer starts sending in a few seconds if none does. Fire buttons and Button tiles still send."],
                     Ui.Secondary, SharingUi.MonitorIcon, true);
             case RunnerState.RunsHere when runner.AlsoOpenOn is { Count: > 0 } others:
-                string list = others.Count == 1 ? others[0] : string.Join(", ", others.SkipLast(1)) + " and " + others[^1];
+                string list = SharingWording.Names(others);
                 var missing = CannotSend(runner, "Nothing sends");
                 if (missing.Length == 0 && !isLive) return null;
                 return new(missing.Length > 0 ? "Some Sends Are Missing" : "Sends from Here", "Sends from Here",

@@ -5,6 +5,9 @@ namespace Relay.Core;
 /// <summary>A Person tile as it should read, with the Planning Center name the Mac last saved for its position.</summary>
 public sealed record PersonCard(string Name, string Role, string Initials, string? Team, bool ShowsBadge, bool HeaderAtBottom)
 {
+    /// <summary>The whole name, whichever part of it the tile shows.</summary>
+    public string FullName { get; init; } = Name;
+
     public static PersonCard From(ModuleModel module, TabModel tab)
     {
         var p = module.Settings;
@@ -36,7 +39,7 @@ public sealed record PersonCard(string Name, string Role, string Initials, strin
             shown, p.Str("role") ?? "", initials,
             p.Bool("showPCOTeam") == true ? team : null,
             scheduled && (p.Bool("showPCOBadge") ?? true),
-            p.Str("headerPosition") == "bottom");
+            p.Str("headerPosition") == "bottom") { FullName = name };
     }
 
     /// <summary>The first and last name to edit, split from the full name on tiles that saved only that.</summary>

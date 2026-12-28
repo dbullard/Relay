@@ -57,6 +57,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected virtual void Began(T item) { }
     protected virtual Control? More => null;
 
+    /// <summary>What goes under the fields of one that's already saved, and takes effect at once.</summary>
+    protected virtual Control? Beside(T item) => null;
+
     /// <summary>Another button beside the one that adds.</summary>
     protected virtual Button? Finder => null;
 
@@ -177,7 +180,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             else Refresh();
         }));
         if (!isNew) left.Children.Add(Ui.Plain("Delete", () => { editing = null; Gear.Connections.Remove(Kind, item.Id); }, Ui.Red));
-        return Ui.Column(16, fields, Ui.Split(left, save));
+        var page = Ui.Column(16, fields, Ui.Split(left, save));
+        if (!isNew && Beside(item) is { } beside) page.Children.Insert(1, beside);
+        return page;
     }
 
     protected static Grid Wide(string label, Control field)
