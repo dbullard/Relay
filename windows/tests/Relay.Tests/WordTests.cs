@@ -71,6 +71,63 @@ public sealed class WordTests
         Assert.Equal("FFEE00", table.Rows[1][1].Fill);
     }
 
+    /// <summary>A document LibreOffice saved as Word 97, with a bit of everything Relay draws.</summary>
+    internal static byte[] OldDoc() => File.ReadAllBytes(Path.Combine(MadeOnWindows.RepositoryRoot(), "windows", "tests", "Relay.Tests", "Fixtures", "old-word.doc"));
+
+    [Fact]
+    public void Reads_an_older_doc()
+    {
+        var word = WordDocument.Read(OldDoc());
+        // The last section's page: letter paper on its side.
+        Assert.Equal((792, 612, 36, 90), (word.Width, word.Height, word.Left, word.Right));
+        Assert.Equal(["Sunday run sheet", "Plain, bold and italic red marked H2O “quotes” – naïve 日本語 CAPS", "Centered 1.5", "Left\tRight", "•\tDoors", "•\tBand", "1.\tFirst", "2.\tSecond", "Before | after", "Page two|", "Third page", "Page 3", "Beside |"],
+            word.Blocks.OfType<WordParagraph>().Select(Said));
+        var paragraphs = word.Blocks.OfType<WordParagraph>().ToList();
+        Assert.Equal(26, paragraphs[0].Text.Size);
+        WordStyle Look(string text) => paragraphs[1].Runs.OfType<WordText>().Single(r => r.Text.Contains(text)).Style;
+        Assert.Equal((true, true, "C00000", "FFFF00", "subscript"), (Look("bold").Bold, Look("italic").Italic, Look("italic").Color, Look("marked").Highlight, Look("2").Raised));
+        Assert.Equal(("center", 1.5, 18), (paragraphs[2].Style.Align, paragraphs[2].Style.Line, paragraphs[2].Style.After));
+        Assert.Equal([new WordTabStop(360, "right")], paragraphs[3].Style.Tabs);
+        Assert.Equal((18, -18), (paragraphs[4].Style.Left, paragraphs[4].Style.First));
+        Assert.True(paragraphs[9].Style.PageBreakBefore);
+        var pictures = paragraphs.SelectMany(p => p.Runs).OfType<WordPicture>().ToList();
+        Assert.Equal([72, 144], pictures.Select(p => Math.Round(p.Width)));
+        Assert.All(pictures, p => Assert.Equal([0x89, (byte)'P', (byte)'N', (byte)'G'], p.Data[..4]));
+
+        var table = word.Blocks.OfType<WordTable>().Single();
+        Assert.Equal([144, 144, 144], table.Columns);
+        Assert.Equal([[2, 1], [1, 1, 1], [1, 1, 1]], table.Rows.Select(r => r.Select(c => c.Span).ToArray()));
+        Assert.Equal(("FFEE00", true, false), (table.Rows[1][0].Fill, table.Rows[2][2].Continues, table.Rows[1][2].Continues));
+        var inside = table.Rows[2][0].Blocks.OfType<WordTable>().Single();
+        Assert.Equal(["in1", "in2"], inside.Rows.Single().Select(c => Said(c.Blocks.Single())));
+    }
+
+    [Fact]
+    public void A_damaged_or_locked_older_doc_only_says_so()
+    {
+        byte[] whole = OldDoc();
+        int main = whole.AsSpan().IndexOf((byte[])[0xEC, 0xA5, 0x01, 0x01]);
+        byte[] Changed(int at, byte to)
+        {
+            var copy = (byte[])whole.Clone();
+            copy[at] = to;
+            return copy;
+        }
+        Assert.Contains("password", Assert.Throws<InvalidDataException>(() => WordDocument.Read(Changed(main + 0x0B, 0x13))).Message);
+        Assert.IsType<NotSupportedException>(Assert.Throws<InvalidDataException>(() => WordDocument.Read(Changed(main, 0xDC))).InnerException);
+        // Whatever is wrong with the file, it's either read or refused, and soon.
+        var random = new Random(7);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 1500; i++)
+        {
+            var copy = i % 5 == 0 ? whole[..random.Next(whole.Length)] : (byte[])whole.Clone();
+            for (int n = 0; n < 1 + i % 40 && copy.Length > 0; n++) copy[random.Next(copy.Length)] = random.Next(3) switch { 0 => 0xFF, 1 => 0, _ => (byte)random.Next(256) };
+            try { WordDocument.Read(copy); }
+            catch (InvalidDataException) { }
+        }
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(60));
+    }
+
     [Fact]
     public void Says_when_it_is_not_a_Word_document()
     {
@@ -98,6 +155,9 @@ public sealed class WordTests
             Assert.Equal(("Run sheet.docx", 5), (got.Name, got.Pages));
             Assert.EndsWith(".pdf", got.Path);
             Assert.NotNull(got.Picture);
+            string older = Path.Combine(folder, "Older.doc");
+            File.WriteAllBytes(older, OldDoc());
+            Assert.Equal(("Older.doc", 3), (await Documents.Import(older, folder)) is var old ? (old.Name, old.Pages) : default);
             File.WriteAllBytes(source, [0xD0, 0xCF, 0x11, 0xE0]);
             Assert.Contains("password", (await Assert.ThrowsAsync<IOException>(() => Documents.Import(source, folder))).Message);
         }
