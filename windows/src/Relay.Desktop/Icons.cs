@@ -128,4 +128,6 @@ public static class Icons
     public const string LineSpacing = "M 3 5 h 18 M 3 12 h 18 M 3 19 h 18";
     public const string LetterSpacing = "M 3 4 v 16 M 21 4 v 16 M 7.5 17 l 4.5 -10 4.5 10 M 9.1 13.5 h 5.8";
     public const string ChevronUp = "M 6 15 l 6 -6 6 6";
+    public const string Target = "M 4 12 A 8 8 0 1 0 20 12 A 8 8 0 1 0 4 12 Z M 12 1 v 6 M 12 17 v 6 M 1 12 h 6 M 17 12 h 6";
+    public const string Graduation = "M 21.42 10.922 a 1 1 0 0 0 -.019 -1.838 L 12.83 5.18 a 2 2 0 0 0 -1.66 0 L 2.6 9.08 a 1 1 0 0 0 0 1.832 l 8.57 3.908 a 2 2 0 0 0 1.66 0 Z M 22 10 v 6 M 6 12.5 V 16 a 6 3 0 0 0 12 0 v -3.5";
 }

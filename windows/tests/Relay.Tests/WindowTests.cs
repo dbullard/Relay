@@ -59,6 +59,8 @@ public sealed partial class WindowTests : IDisposable
     {
         audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        // Learn Relay's cards come up by themselves, over what other tests look at.
+        (settings.HasOfferedLessons, settings.HasOfferedAutomationLesson) = (true, true);
         online = new(kept, internet, gear.Network, _ => music) { OpenBrowser = uri => opened = uri };
         var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext

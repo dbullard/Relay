@@ -52,6 +52,11 @@ public sealed class AppSettings
     /// <summary>Web addresses saved from Webpage tiles.</summary>
     public List<string> FavoritePages { get; set; } = [];
 
+    /// <summary>The Learn Relay lessons that were watched, and which of its two offers have been made.</summary>
+    public List<string> WatchedLessons { get; set; } = [];
+    public bool HasOfferedLessons { get; set; }
+    public bool HasOfferedAutomationLesson { get; set; }
+
     private string? file;
 
     public static AppSettings Load(string? path = null)
@@ -64,6 +69,7 @@ public sealed class AppSettings
         settings.Recents ??= [];
         settings.FavoritePages ??= [];
         settings.RecentNodes ??= [];
+        settings.WatchedLessons ??= [];
         if (settings.OscListenPort is < 1 or > 65535) settings.OscListenPort = Automations.UsualOscPort;
         settings.file = path;
         return settings;

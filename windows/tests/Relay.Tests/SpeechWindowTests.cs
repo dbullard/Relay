@@ -118,7 +118,8 @@ public sealed partial class WindowTests
         AddTranscriptionInput("Pulpit", "usb", 4);
         Session.AddTile(module: ModuleModel.CreateTranscription());
         DrawTiles();
-        FakeSpeech.Listening? Now() => speech.Streams.SingleOrDefault(s => s.IsOpen);
+        // While one hands over to the next, both can be open for a moment.
+        FakeSpeech.Listening? Now() => speech.Streams.Where(s => s.IsOpen).ToList() is [var only] ? only : null;
         await Until(() => Now() is { Language: null });
         window.OpenSettings("Audio Inputs");
         Click(WithText("Transcription"));
