@@ -25,6 +25,7 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly AutomationControls automationControls;
     private readonly Toolbar toolbar;
     private readonly Sidebar sidebar;
+    private readonly HealthWatch health;
     private readonly Inspector inspector;
     /// <summary>Questions about other computers get their own layer: they can come up over any panel, which has to stay open.</summary>
     private readonly ModalHost modal = new(), dialogs = new();
@@ -70,6 +71,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.SaveText = SaveText;
         Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        health = new(Modules, () => Session.IsOpen);
         var values = Modules.Values.Store;
         Modules.Link.Variables.Here = () => values.Values.Select(v => v.ForOthers());
         Modules.Link.Variables.Changed += values.LinkedChanged;
@@ -81,6 +83,8 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.SharedPicture, Modules.SharedFiles, Modules.Link.PersonPhoto) = (files.Copy, files, Modules.People.Named);
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
         Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
+        Modules.Automations.Runtime.Notices = Modules.Link.Notify;
+        Modules.Link.NoticeCame += (notice, from) => ((IAutomationHost)this).Notify(notice.Title.Length > 0 || notice.Message.Length > 0 ? notice.Title : from, notice.Message, notice.Seconds);
         Modules.Batteries = new(Modules.Gear, Session, Modules.Automations.Runtime, () => Modules.Link.DeviceId, (title, message) => Say(title, message, 6));
         Modules.Link.Batteries = Modules.Batteries.Names;
         Modules.Batteries.Names.Start();
@@ -103,12 +107,12 @@ public sealed class MainWindow : Window, IAutomationHost
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
-        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu, EditGroup)
+        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu, EditGroup, health.Center)
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing, Modules.Runner, ShowAutomation),
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing, Modules.Runner, ShowAutomation, health.Center),
             () => new(sidebar!.IsVisible, inspector.IsVisible, automation.IsVisible), Modules.Automations)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
@@ -996,6 +1000,7 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        health.Dispose();
         Modules.Values.Dispose();
         Modules.Batteries.Dispose();
         Modules.TimecodeShare?.Dispose();

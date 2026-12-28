@@ -50,9 +50,17 @@ public sealed partial class WindowTests
         Click(WithText("Snapshots 3"));
         Settle();
         Assert.True(ShowsPart("Amazing Grace"));
+        Type("Name of snapshot 2", "Offering");
+        Click(WithText("Settings"));
+        Click(Named("Append key"));
+        await Until(() => Find<TextBox>("Name of snapshot 2").Text == "Offering - G");
         Snapshot("automation-console-snapshots");
         Click(Find<Button>("Test snapshots"));
         await Until(() => gear.Heard.Count(h => h.StartsWith("/add")) == 3);
+        Assert.Single(gear.Heard, h => h.StartsWith("/add") && h.Contains("Offering - G"));
+        Click(WithText("Reset from Rundown"));
+        Settle();
+        Assert.Equal("Amazing Grace - G", Find<TextBox>("Name of snapshot 2").Text);
     }
 
     [AvaloniaFact]
@@ -234,6 +242,31 @@ public sealed partial class WindowTests
         // A Button tile's command, which uses the same queue.
         Assert.Null(await Automations.Runtime.RunButton(new() { ["type"] = "companion", ["companion"] = new JsonObject { ["kind"] = "press", ["button"] = "1/0/3" } }, false));
         Assert.Equal(3, gear.Asked.Count(a => a.Method == "POST"));
+
+        // A device it controls stops, and one automation can't send.
+        Assert.False(ShowsPart(" offline"));
+        gear.Web[at + "connections"] = """[{"id":"1","label":"atem","enabled":true,"status":{"category":"error","level":"Disconnected","message":"No route to host"}},{"id":"2","label":"x32","enabled":true,"status":{"category":"good","level":"ok"}}]""";
+        gear.Now += TimeSpan.FromSeconds(6);
+        Session.SetLive(false);
+        await Until(() => Shows("1 offline"));
+        await Automations.Runtime.RunAction(AddNode("action.httpRequest", 1700, 300));
+        await Until(() => Shows("1 offline · 1 failed"));
+        Click(Named("Connections: 1 offline · 1 failed"));
+        await Until(() => ShowsPart("Companion device · Offline · No route to host · since") && Shows("Enter a URL before sending."));
+        Snapshot("connection-health");
+        Click(WithText("Clear"));
+        await Until(() => Shows("1 offline"));
+        Click(Named("Connections: 1 offline"));
+        window.OpenSettings("Companion");
+        const string row = "10.0.0.6:8000 · 2 devices · Reading 1 value";
+        await Until(() => Shows(row) && ShowsPart("Connected · "));
+        Click(WithText(row));
+        ScrolledTo(Named("Show problems with atem"));
+        Snapshot("settings-companion-devices");
+        Click(Named("Show problems with atem"));
+        Click(ScrolledTo(WithText("Save")));
+        await Until(() => !Shows("1 offline"));
+        Assert.Equal(["1"], Saved.Companions.Single().IgnoredDevices);
     }
 
     [AvaloniaFact]

@@ -55,6 +55,12 @@ public sealed class CompanionProfile(JsonObject json) : JsonModel(json)
         set => Json["watchedValues"] = new JsonArray([.. value.Select(v => (JsonNode)v.ToJson())]);
     }
 
+    /// <summary>The devices whose problems aren't shown.</summary>
+    public IReadOnlyList<string> IgnoredDevices => [.. (Json.Arr("ignoredDeviceIDs") ?? []).OfType<JsonValue>().Select(v => v.TryGetValue(out string? id) ? id : "").Where(id => id.Length > 0)];
+
+    public void Ignore(string device, bool ignore) =>
+        Json["ignoredDeviceIDs"] = new JsonArray([.. IgnoredDevices.Where(d => d != device).Concat(ignore ? [device] : []).Select(d => (JsonNode)d)]);
+
     /// <summary>Adds a variable typed or pasted as Companion shows it. The answer is what's wrong, or null.</summary>
     public string? Watch(string typed)
     {
@@ -136,7 +142,7 @@ public sealed record CompanionAction(string? ProfileId, string Kind, string Butt
 }
 
 /// <summary>A device Companion controls, which it calls a connection.</summary>
-public sealed record CompanionDevice(string Id, string Label, bool IsEnabled, string? Category, string? Message);
+public sealed record CompanionDevice(string Id, string Label, bool IsEnabled, string? Category, string? Message, string? Level = null);
 
 /// <summary>Talks to Companion's HTTP remote control. Nothing here tries twice.</summary>
 public static class CompanionClient
@@ -193,7 +199,7 @@ public static class CompanionClient
         try
         {
             return JsonNode.Parse(body) is JsonArray list ? [.. list.OfType<JsonObject>().Where(d => d.Str("id") is not null && d.Str("label") is not null)
-                .Select(d => new CompanionDevice(d.Str("id")!, d.Str("label")!, d.Bool("enabled") ?? true, d.Obj("status")?.Str("category"), d.Obj("status")?.Str("message")))] : null;
+                .Select(d => new CompanionDevice(d.Str("id")!, d.Str("label")!, d.Bool("enabled") ?? true, d.Obj("status")?.Str("category"), d.Obj("status")?.Str("message"), d.Obj("status")?.Str("level")))] : null;
         }
         catch (JsonException) { return null; }
     }
@@ -248,13 +254,20 @@ public sealed class CompanionQueue(GearNetwork network)
     }
 }
 
-/// <summary>Reads the chosen values of one Companion again and again. The last ones stay while it isn't answering.</summary>
+/// <summary>Reads the chosen values of one Companion, and how its devices are doing, again and again. The last ones stay while it isn't answering.</summary>
 public sealed class CompanionReader : IDisposable
 {
     private readonly Endpoint endpoint;
     private readonly GearNetwork network;
     private readonly IReadOnlyList<CompanionVariable> variables;
     private readonly CancellationTokenSource stop = new();
+    private static readonly TimeSpan devicesEvery = TimeSpan.FromSeconds(5);
+    private DateTimeOffset? devicesAt;
+
+    /// <summary>The devices Companion controls. Null until it said.</summary>
+    public IReadOnlyList<CompanionDevice>? Devices { get; private set; }
+    /// <summary>False for a Companion that's too old to list them.</summary>
+    public bool ListsDevices { get; private set; } = true;
 
     public Dictionary<CompanionVariable, ValuePayload> Values { get; } = [];
     /// <summary>Chosen values Companion says it doesn't have.</summary>
@@ -292,12 +305,26 @@ public sealed class CompanionReader : IDisposable
                         Missing.Remove(variable);
                     }
                 }
+                await ReadDevices();
                 (IsConnected, Error) = (true, null);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-            catch (GearException e) { (IsConnected, Error) = (false, e.Message); }
+            catch (GearException e) { (IsConnected, Error, devicesAt) = (false, e.Message, null); }
             await network.Wait(TimeSpan.FromSeconds(IsConnected == true ? 1 : 5), stop.Token);
         }
+    }
+
+    /// <summary>With values to read, those say whether Companion answers. Without any, this does.</summary>
+    private async Task ReadDevices()
+    {
+        if (devicesAt is { } at && network.Now() - at < devicesEvery) return;
+        devicesAt = network.Now();
+        try
+        {
+            var found = await CompanionClient.Devices(endpoint, network, stop.Token);
+            (Devices, ListsDevices) = (found, found is not null);
+        }
+        catch (GearException) when (variables.Count > 0) { }
     }
 
     /// <summary>What Relay offers as values.</summary>

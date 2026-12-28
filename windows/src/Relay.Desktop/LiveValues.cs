@@ -93,7 +93,7 @@ public sealed class LiveValues : IDisposable
         Receivers = Store.Values.Where(v => v.Binding is ValueBinding.Wireless && (!v.IsSuggested || Mentioned.Contains(v.Name))).Select(v => ((ValueBinding.Wireless)v.Binding).DeviceId).ToHashSet();
 
         // These were each chosen in Settings, so they're read in Edit Mode too, as on the Mac.
-        var reading = session.File is null ? [] : Connections.Companions.Where(p => p.IsEnabled && p.Watched.Count > 0).ToDictionary(p => p.Id, p => (Profile: p, Reads: $"{p.Endpoint} {p.Json["watchedValues"]!.ToJsonString()}"), StringComparer.OrdinalIgnoreCase);
+        var reading = session.File is null ? [] : Connections.Companions.Where(p => p.IsEnabled).ToDictionary(p => p.Id, p => (Profile: p, Reads: $"{p.Endpoint} {p.Json["watchedValues"]?.ToJsonString()}"), StringComparer.OrdinalIgnoreCase);
         foreach (string id in companions.Keys.Where(k => reading.GetValueOrDefault(k).Reads != companions[k].Reads).ToList())
         {
             companions.Remove(id, out var gone);

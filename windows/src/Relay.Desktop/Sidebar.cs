@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Relay.Core;
+using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
@@ -13,17 +14,20 @@ namespace Relay.Desktop;
 public sealed class Sidebar : UserControl
 {
     private readonly DashboardSession session;
+    private readonly HealthCenter health;
     private readonly Action<Control> tileMenu;
     private readonly Action<TileGroupModel> editGroup;
     private readonly StackPanel list = Ui.Column(3);
+    /// <summary>What's offline and what failed. Not shown while searching.</summary>
+    private readonly Border live = new();
     private readonly TextBox search;
     private List<string> shown = [];
     /// <summary>The row clicked last, where a Shift-click's run starts.</summary>
     private string? lastClicked;
 
-    public Sidebar(DashboardSession session, Action close, Action<Control> tileMenu, Action<TileGroupModel> editGroup)
+    public Sidebar(DashboardSession session, Action close, Action<Control> tileMenu, Action<TileGroupModel> editGroup, HealthCenter health)
     {
-        (this.session, this.tileMenu, this.editGroup) = (session, tileMenu, editGroup);
+        (this.session, this.tileMenu, this.editGroup, this.health) = (session, tileMenu, editGroup, health);
         Width = 270;
         search = Ui.Field("Search tiles", "", _ => Refresh(), "Search");
         search.InnerLeftContent = new Border { Child = Ui.Icon(Icons.Search, 12, Ui.Secondary), Padding = new(8, 0, 0, 0) };
@@ -35,9 +39,11 @@ public sealed class Sidebar : UserControl
         DockPanel.SetDock(top, Dock.Top);
         Content = Ui.Glass(new DockPanel
         {
-            Children = { top, new ScrollViewer { Content = new Border { Padding = new(8, 0, 8, 12), Child = list } } },
+            Children = { top, new ScrollViewer { Content = new Border { Padding = new(8, 0, 8, 12), Child = Ui.Column(0, live, list) } } },
         });
         session.Changed += _ => { if (IsVisible) Refresh(); };
+        live.Child = HealthPill.Section(health);
+        health.Changed += () => live.Child = HealthPill.Section(health);
     }
 
     public void Refresh()
@@ -46,6 +52,8 @@ public sealed class Sidebar : UserControl
         shown = [];
         if (session.Tab is not { } tab) return;
         string query = search?.Text?.Trim() ?? "";
+        live.Child = HealthPill.Section(health);
+        live.IsVisible = query.Length == 0;
         int index = 0;
         foreach (var tile in tab.Tiles)
         {

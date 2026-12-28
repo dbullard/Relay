@@ -43,6 +43,8 @@ public sealed class KlangProcessor : IDisposable, IMeterSource
 
     public KlangPhase Phase { get; private set; }
     public string? Error { get; private set; }
+    /// <summary>When it last sent anything.</summary>
+    public DateTimeOffset? HeardAt => heardAt;
     public KlangUnit? Unit { get; private set; }
     public MeterFrame? Frame { get; private set; }
 

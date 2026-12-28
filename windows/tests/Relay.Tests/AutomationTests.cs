@@ -597,11 +597,36 @@ public class AutomationRuntimeTests
         Assert.Equal("Failed “nope” isn't a valid URL.", Run(bench.Add("action.httpRequest", ("urlString", "nope"))));
         Assert.StartsWith("Failed There's no MIDI message", Run(bench.Add("action.midiSend", ("messageKind", "sysex"), ("sysexHex", "zz"))));
         Assert.Equal("Failed Choose a variable to set.", Run(bench.Add("action.setVariable")));
-        Assert.Equal("NotSent LAN Notification isn’t on Windows yet", Run(bench.Add("action.lanNotify")));
+        Assert.Equal("NotSent Step isn’t on Windows yet", Run(bench.Add("action.fromANewerMac")));
+        Assert.Equal("Failed Linked Computers is turned off in Settings.", Run(bench.Add("action.lanNotify")));
         Assert.Empty(bench.Gear.Sent);
         bench.Gear.Works = false;
         Assert.StartsWith("Failed The MIDI destination isn't available.", Run(bench.Add("action.midiSend")));
         Assert.StartsWith("Failed The OSC message couldn't be sent.", Run(bench.Osc("/x")));
+    }
+
+    [Fact]
+    public void A_notice_to_other_computers_waits_for_live_mode_and_the_sandbox()
+    {
+        var bench = new AutomationBench();
+        List<LanNotice> sent = [];
+        bench.Runtime.Notices = n =>
+        {
+            sent.Add(n);
+            return Task.FromResult<(string?, string)>((null, "Shown on Stage"));
+        };
+        string trigger = bench.Add("moduleGroup.oscReceive"), notice = bench.Add(LanNotice.Key, ("title", "Now"), ("message", "Go"), ("durationSeconds", 90.0));
+        bench.Link(trigger, notice);
+        bench.Runtime.HoldsWhenNotLive = true;
+        _ = bench.Runtime.Osc(new("/go", []), 8000, true);
+        Assert.Equal((NodeRun.NotSent, AutomationRuntime.NotLiveReason), (bench.Runtime.Status(notice)!.Run, bench.Runtime.Status(notice)!.Detail));
+        bench.Sandbox.SetOn(true);
+        _ = bench.Runtime.RunAction(notice);
+        Assert.Equal("Sandbox: Now: Go (to All Peers)", bench.Runtime.Status(notice)!.Detail);
+        Assert.Empty(sent);
+        bench.Sandbox.SetOn(false);
+        _ = bench.Runtime.RunAction(notice);
+        Assert.Equal(("Shown on Stage", 30), (bench.Runtime.Status(notice)!.Detail, sent.Single().Seconds));
     }
 
     [Fact]

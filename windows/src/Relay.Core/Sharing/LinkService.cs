@@ -178,6 +178,9 @@ public sealed class LinkService : IDisposable
     /// <summary>The buttons on a shared tab that start an automation here.</summary>
     public Func<string, IReadOnlyList<string>>? AutomatedButtons { get; set; }
 
+    /// <summary>A linked computer sent a notice, with that computer's name.</summary>
+    public event Action<LanNotice, string>? NoticeCame;
+
     // Starting and stopping
 
     public void Start()
@@ -512,7 +515,7 @@ public sealed class LinkService : IDisposable
         }
         if (r.Method is not ("GET" or "POST")) return LinkResponse.Json("""{"error":"method_not_allowed"}""", 405);
         string[] path = r.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
-        bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["timecode", "subscribe"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
+        bool known = (r.Method, path) is ("POST", ["notify"] or ["pair", "unlink"] or ["timecode", "subscribe"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
                 or ["automation", "hold" or "triggerFire" or "wordTrigger" or "buttonPress", "v1"]) or (_, ["syncedPresence"])
             or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile" or "localPersonPhoto", _] or ["linkedVariables" or "syncedVariables" or "batteryNames", "v1"]);
         if (!known) return LinkResponse.NotFound;
@@ -527,6 +530,10 @@ public sealed class LinkService : IDisposable
                 unlinkedBy[sender] = CleanName(body!.Str("deviceName") ?? NameOf(sender));
                 Drop(sender);
                 return LinkResponse.Json("""{"ok":true}""");
+            case ["notify"]:
+                if (body!.Str("title") is not { } title || body!.Str("message") is not { } message) return LinkResponse.BadRequest;
+                NoticeCame?.Invoke(new(CleanText(title, 120), CleanText(message, 500), LanNotice.Clamped(body!.Num("durationSeconds"))), NameOf(sender));
+                return LinkResponse.Json("""{"ok":true}""", 202);
             case ["automation", "buttonPress", _]:
                 if (body!.Str("groupID") is not { } pressedIn || body!.Str("moduleID") is not { } module || body!.Str("buttonID") is not { } button) return LinkResponse.BadRequest;
                 return ButtonPassed?.Invoke(pressedIn, module, button) is { } ran ? LinkResponse.Json(new JsonObject { ["ran"] = ran }.ToJsonString(), ran ? 202 : 200) : Conflict;
@@ -1096,6 +1103,28 @@ public sealed class LinkService : IDisposable
         return status switch { 200 => null, 409 => $"{name} isn’t sharing this tab right now.", _ => PassProblem(status, name) };
     }
 
+    /// <summary>The linked computers on the network now, which can be sent a notice.</summary>
+    public IReadOnlyList<Peer> Reachable => [.. LinkedContacts().Select(c => c.Peer).OrderBy(p => p.DeviceName, StringComparer.CurrentCultureIgnoreCase)];
+
+    /// <summary>The computer a LAN Notification names: by its id, or as older Macs saved it, by its address or name.</summary>
+    public Peer? Named(string peer) => peer.Length == 0 ? null : Reachable.FirstOrDefault(p => p.DeviceId == peer) ?? Reachable.FirstOrDefault(p => p.Address.ToString() == peer)
+        ?? Reachable.FirstOrDefault(p => string.Equals(p.DeviceName, peer, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Shows a notice on the computers it's for.</summary>
+    public async Task<(string? Failure, string Detail)> Notify(LanNotice notice)
+    {
+        const string noBrowsers = "This PC doesn’t share with web browsers.";
+        if (notice.Target == LanNotice.Browsers) return (noBrowsers, "");
+        if (running is null) return ("Linked Computers is turned off in Settings.", "");
+        if (notice is { Target: LanNotice.One, PeerId.Length: 0 }) return ("Choose which computer to notify.", "");
+        var to = notice.Target == LanNotice.One ? Named(notice.PeerId) is { } one ? [one] : [] : Reachable;
+        if (to.Count == 0) return (notice.Target == LanNotice.One ? $"{(store.Computers.ContainsKey(notice.PeerId) ? NameOf(notice.PeerId) : "That computer")} isn’t on the network." : "No linked computer is on the network.", "");
+        byte[] body = SharedTab.Bytes(notice.ToJson(DeviceId, DeviceName));
+        var problems = (await Task.WhenAll(to.Select(async p => PassProblem((await Send(p, "POST", "/notify", body, limit: TimeSpan.FromSeconds(5))).Status, p.DeviceName)))).OfType<string>().ToList();
+        if (problems.Count > 0) return (string.Join(" ", problems), "");
+        return (null, $"Shown on {(to.Count == 1 ? to[0].DeviceName : $"{to.Count} computers")}{(notice.Target == LanNotice.Everyone ? ". " + noBrowsers : "")}");
+    }
+
     private static string? PassProblem(int status, string name) => status switch
     {
         202 => null,
@@ -1131,6 +1160,8 @@ public sealed class LinkService : IDisposable
         string trimmed = clean.ToString().Trim();
         return trimmed.Length <= length ? trimmed : trimmed[..length];
     }
+
+    private static string CleanText(string text, int length) => Clean(text.ReplaceLineEndings(" ").Replace('\t', ' '), length);
 
     /// <summary>Another computer chose its name, and it's shown in questions people answer.</summary>
     private static string CleanName(string name) => Clean(name, 40) is { Length: > 0 } clean ? clean : "Unknown device";

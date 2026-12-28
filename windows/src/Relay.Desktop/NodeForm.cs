@@ -72,6 +72,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         "action.midiSend" => MidiSend(),
         "action.httpRequest" => Http(),
         "action.notify" => Notify(),
+        LanNotice.Key => LanNotify(),
         "action.appControl" => AppControl(),
         "action.setVariable" => SetVariable(),
         "utility.repeater" => Rows(
@@ -107,7 +108,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             case "action.oscSend": return $"{s.Str("address")} to {s.Str("targetIP")}:{s.Int("targetPort")}";
             case "action.midiSend": return SendText.Midi(Midi.Bytes(s));
             case "action.httpRequest": return s.Str("urlString") is { Length: > 0 } url ? $"{s.Str("method")} {url}" : null;
-            case "action.notify": return s.Str("message") is { Length: > 0 } message ? message : s.Str("title");
+            case "action.notify" or LanNotice.Key: return s.Str("message") is { Length: > 0 } message ? message : s.Str("title");
             case "action.appControl": return Choices.Name(Choices.AppCommands, Choices.AppCommand(s));
             case "utility.delay": return $"Waits {Math.Max(0, s.Int("delayMs") ?? 0)} ms";
             case "utility.repeater":
@@ -604,6 +605,26 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
 
     private StackPanel Notify() => Rows(OnBlack.Text("Notification", 11, 400, OnBlack.Secondary), Wide("Title", TokenText("title", "Notification title", "Title")),
         Wide("Message", TokenText("message", "Notification message", "Message")), Wide("Duration", Number("Duration", "durationSeconds", 1, 60, 3, "sec")));
+
+    private StackPanel LanNotify()
+    {
+        var link = view.Modules.Link!;
+        string mode = LanNotice.From(settings).Target, peer = settings.Str("peerDeviceId") ?? "";
+        Control? who = null;
+        if (mode == LanNotice.One)
+        {
+            var peers = link.Reachable;
+            string chosen = link.Named(peer)?.DeviceId ?? peer;
+            var choices = peers.Select(p => (p.DeviceId, p.DeviceName)).Prepend(("", "Select Peer")).ToList();
+            // One that's away keeps its place, by the name it's linked under.
+            if (choices.All(c => c.Item1 != chosen)) choices.Add((chosen, (link.Computers.FirstOrDefault(c => c.DeviceId == chosen)?.DeviceName ?? "Another computer") + " (not on the network)"));
+            who = peers.Count == 0 && chosen.Length == 0 ? Note("No LAN peers discovered yet.") : Wide("Peer", Pick("Peer", [.. choices], chosen, v => Set("peerDeviceId", v, Rebuild)));
+        }
+        return Rows(OnBlack.Text("LAN Notification", 11, 400, OnBlack.Secondary), Wide("Target", Pick("Target", "targetMode", LanNotice.Targets, LanNotice.All)), who,
+            mode is LanNotice.Browsers or LanNotice.Everyone ? Note("This PC doesn’t share with web browsers, so only a Mac can reach them.") : null,
+            Wide("Title", TokenText("title", "Notification title", "Title")), Wide("Message", TokenText("message", "Notification message", "Message")),
+            Wide("Duration", Number("Duration", "durationSeconds", LanNotice.Shortest, LanNotice.Longest, 3, "sec")));
+    }
 
     private static readonly (string, string)[] Commands =
         [.. Choices.AppCommands.Select(c => Choices.CommandsNotOnWindows.Contains(c.Value) ? (c.Value, c.Name + " (not on Windows yet)") : c)];

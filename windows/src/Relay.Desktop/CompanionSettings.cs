@@ -23,7 +23,7 @@ public sealed class CompanionSettingsPage(Gear gear, LiveValues values) : Connec
     protected override string Noun => "Companion";
     protected override string AddLabel => "Add Companion";
     protected override string Heading => "Connections";
-    protected override string Intro => "Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables.";
+    protected override string Intro => "Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables, and see when a device it controls stops working.";
     protected override string Empty => "In Companion, open Settings › Protocols and turn on HTTP API. Then add the address of the computer that runs Companion here.";
     protected override string Footnote => "Anyone on your network can use Companion's remote control. Its admin password doesn't protect it.";
 
@@ -77,6 +77,7 @@ public sealed class CompanionSettingsPage(Gear gear, LiveValues values) : Connec
             Ui.Wrapped("Relay offers each one as a variable. In Companion, copy it from the Variables page.", 11),
             list, Ui.Split(field, add),
             .. problem is null ? Array.Empty<Control>() : [Ui.Wrapped(problem, 11, Ui.Orange)],
+            .. Devices(item),
         ];
     }
 
@@ -96,6 +97,25 @@ public sealed class CompanionSettingsPage(Gear gear, LiveValues values) : Connec
             Refresh();
         }, size: 12);
         return Ui.Split(Ui.Column(1, Ui.Text(variable.Token, 12), Ui.Text(says, 11, 400, Ui.Secondary)), Ui.Row(8, name, remove));
+    }
+
+    /// <summary>What Companion controls, once Relay reads it, and whose problems the toolbar shows.</summary>
+    private Control[] Devices(CompanionProfile item)
+    {
+        if (values.Companion(item.Id) is not { IsConnected: { } connected } reader) return [];
+        var title = Ui.Text("Devices", 13, 600);
+        if (reader.Devices is not { Count: > 0 } devices)
+            return [Ui.Divider(), title, Ui.Wrapped(!connected ? reader.Error ?? "" : reader.ListsDevices ? "Companion doesn’t control any devices yet." : "This Companion doesn’t list its devices. That needs Companion 4.3 or later.", 11)];
+        var list = Ui.Column(8);
+        foreach (var device in devices.OrderBy(d => d.Label, StringComparer.CurrentCultureIgnoreCase))
+        {
+            string says = !connected ? "Not known: Companion isn’t answering" : !device.IsEnabled ? "Turned off in Companion"
+                : ConnectionHealth.Of(device) is var (state, detail) ? ConnectionHealth.Word(state) + (detail is null ? "" : $" · {detail}") : "No status";
+            var shows = Ui.Switch($"Show problems with {device.Label}", !item.IgnoredDevices.Contains(device.Id), on => item.Ignore(device.Id, !on));
+            ToolTip.SetTip(shows, "Show problems with this device");
+            list.Children.Add(Ui.Split(Ui.Column(1, Ui.Text(device.Label, 12), Ui.Text(says, 11, 400, Ui.Secondary)), shows));
+        }
+        return [Ui.Divider(), title, Ui.Wrapped("When one stops working, Relay shows it in the toolbar. Turn off the ones you don’t want to hear about.", 11), list];
     }
 
     /// <summary>Adds what was typed and asks Companion for it once, so a wrong name shows right away.</summary>

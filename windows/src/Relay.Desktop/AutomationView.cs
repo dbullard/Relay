@@ -229,7 +229,7 @@ public sealed class AutomationView : Panel
         var parts = (node.Kind.Also ?? []).Select(t => graph.Part(t, node.Id)?.ToJsonString());
         return string.Join('|', node.Kind.Key switch
         {
-            ConsoleNode.Key => parts.Concat(ConsoleNode.Members(graph, node, TabFor).Select(m => m.Label)).Concat(ConsoleNode.Titles(graph, node, TabFor)),
+            ConsoleNode.Key => parts.Concat(ConsoleNode.Members(graph, node, TabFor).Select(m => m.Label)).Concat(ConsoleNode.PlanItems(graph, node, TabFor).Select(i => $"{i.Title} {i.Key}")),
             VistaCommand.Key => ConsoleNode.Titles(graph, node, TabFor),
             WirelessSend.Shure or WirelessSend.Sennheiser => Runtime.LinkedTexts(graph, node).Concat(ConsoleNode.Linked(graph, node, People.Node) ? ConsoleNode.Members(graph, node, TabFor).Select(m => m.Label) : []),
             People.Node => parts.Concat(People.TeamsOf(TabFor(node))), _ => parts,
