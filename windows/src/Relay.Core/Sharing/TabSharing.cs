@@ -38,6 +38,7 @@ public sealed class TabSharing : IDisposable
         link.GroupChanged += Received;
         link.Ticked += Tick;
         link.FilePath = files.Find;
+        link.Variables.Tabs = () => session.File?.Tabs ?? [];
         link.Offers = Offers;
         link.OfferedTabJson = id => Offered(id) is { } tab ? Copyable(tab) : null;
     }

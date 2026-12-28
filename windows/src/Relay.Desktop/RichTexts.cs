@@ -74,9 +74,10 @@ internal static class RichTexts
         settings.Str("alignment") is { } own ? TextStyle.Justification(own) : tile.TextJustification,
         settings.Num("lineSpacing") is { } spacing ? Math.Clamp(spacing, 0, 200) : 4);
 
-    public static TextBlock Block(JsonObject settings, TileModel tile)
+    public static TextBlock Block(JsonObject settings, TileModel tile, Action<RichText> fill)
     {
         var rich = RichText.Read(settings["content"]);
+        fill(rich);
         rich.Recase(0, rich.Length, text => TextStyle.Capitalize(text, tile.TextCapitalization));
         var usual = TextLook.Of(tile);
         var (justify, spacing) = Paragraphs(settings, tile);

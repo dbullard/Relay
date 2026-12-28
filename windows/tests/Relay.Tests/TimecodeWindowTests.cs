@@ -38,7 +38,7 @@ public sealed partial class WindowTests
         Assert.Equal(("usb", 1), audio.Open.Single());
         Assert.True(ShowsPart("No timecode on Test Keys"));
         Assert.True(ShowsPart("Starting USB Interface"));
-        Assert.True(ShowsPart("can't follow FOH Mac"));
+        Assert.True(ShowsPart("Waiting for FOH Mac"));
 
         // Another port's timecode isn't this tile's.
         Roll("Pro Tools", 5000, 3, 0.3);

@@ -7,10 +7,10 @@ using System.Text;
 namespace Relay.Core;
 
 /// <summary>Another computer with Relay open on this network.</summary>
-public sealed record Peer(string DeviceId, string DeviceName, string DeviceKind, IPEndPoint Address, AutomationAd? Automation = null);
+public sealed record Peer(string DeviceId, string DeviceName, string DeviceKind, IPEndPoint Address, AutomationAd? Automation = null, bool SharesTimecode = false);
 
 /// <summary>What this computer tells the others about itself.</summary>
-public sealed record Advert(string DeviceId, string DeviceName, int Port, AutomationAd? Automation = null);
+public sealed record Advert(string DeviceId, string DeviceName, int Port, AutomationAd? Automation = null, bool SharesTimecode = false);
 
 /// <summary>Finds the other computers and lets them find this one. Events can come on any thread.</summary>
 public interface INearbyComputers : IDisposable
@@ -265,7 +265,7 @@ public sealed class Bonjour : INearbyComputers
                 if (ports.Count < 256 || ports.ContainsKey(id)) ports[id] = port;
             // The address it speaks from is one this computer can reach; the ones it lists may not be.
             Found?.Invoke(new(id, values.GetValueOrDefault("deviceName") ?? text.Name[..^(Service.Length + 1)],
-                values.GetValueOrDefault("deviceKind") ?? "unknown", new(from.Address, port), AutomationAd.From(values)));
+                values.GetValueOrDefault("deviceKind") ?? "unknown", new(from.Address, port), AutomationAd.From(values), values.GetValueOrDefault("tc") == "1"));
         }
         // Apple's answers can hold only the service's name; ask for the rest.
         foreach (var pointer in packet.Records.Where(r => r.Type == Ptr && r.Ttl > 0 && Same(r.Name, Service)))
@@ -306,7 +306,7 @@ public sealed class Bonjour : INearbyComputers
             {
                 foreach (string entry in (IEnumerable<string>)
                 [
-                    $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", "tc=0", .. me.Automation?.ToTexts() ?? [],
+                    $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", me.SharesTimecode ? "tc=1" : "tc=0", .. me.Automation?.ToTexts() ?? [],
                 ])
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(entry);

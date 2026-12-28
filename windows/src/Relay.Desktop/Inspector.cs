@@ -30,9 +30,9 @@ public sealed class Inspector : UserControl
         ModuleContext context, Action openTabSettings)
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
-        planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
-        this.context = context;
         moreCards = new(session, context, () => Refresh());
+        planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"), moreCards);
+        this.context = context;
         buttonCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change =>
@@ -304,7 +304,40 @@ public sealed class Inspector : UserControl
                     p.Str("nameStyle") ?? "fullName", v => Change("nameStyle", v))),
                 scheduled ? Ui.Setting("Show PCO badge", Ui.Switch("Show PCO badge", p.Bool("showPCOBadge") ?? true, on => Change("showPCOBadge", on))) : null,
                 scheduled ? Ui.Setting("Show PCO team", Ui.Switch("Show PCO team", p.Bool("showPCOTeam") ?? false, on => Change("showPCOTeam", on))) : null),
+            PhotoCard(p, Change),
         ];
+    }
+
+    private Border PhotoCard(JsonObject person, Action<string, JsonNode?, SessionChange> change)
+    {
+        bool shows = person.Bool("showPhotoBackground") ?? true;
+        string? chosen = person.Str("backgroundImageName") is { Length: > 0 } path ? PersonPhoto.FileName(path) : null;
+        var label = Ui.Text(chosen ?? "Automatic", 13, 400, Ui.Secondary);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        void SetPhoto(string? file) => session.Edit("Change Person Settings", () =>
+        {
+            // The id names the other computers' copy of the old picture.
+            person.Remove("relayBackgroundImageHash");
+            if (file is null) person.Remove("backgroundImageName");
+            else person["backgroundImageName"] = file;
+        });
+        async void Choose()
+        {
+            if (await chooseImage() is not { } source) return;
+            try { SetPhoto(await ImageImport.Import(source)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (label.Text, label.Foreground, label.TextWrapping) = (e.Message, Ui.Red, TextWrapping.Wrap); }
+        }
+        Control Percent(string title, string key, double least, double usual) => SliderRow(title, (person.Num(key) ?? usual) * 100, least * 100, 100, usual * 100, "%",
+            v => change(key, Math.Round(v) / 100, SessionChange.Content));
+        var buttons = Ui.Row(8, Ui.Plain("Choose image…", Choose));
+        if (chosen is not null) buttons.Children.Add(Ui.Plain("Use automatic image", () => SetPhoto(null)));
+        var toggle = Ui.Setting("Show photo background", Ui.Switch("Show photo background", shows, on => change("showPhotoBackground", on, SessionChange.Structure)));
+        return !shows ? Ui.Card("Photo background", toggle) : Ui.Card("Photo background", toggle,
+            Ui.Setting("Photos from", Ui.Choice("Photos from", [("localFolder", "Photo folder"), ("planningCenter", "Planning Center"), ("localThenPlanningCenter", "Folder, then Planning Center")],
+                person.Str("photoSource") ?? "localFolder", v => change("photoSource", v == "localFolder" ? null : v, SessionChange.Content))),
+            Ui.Setting("Image", label), buttons,
+            Percent("Darken", "imageOverlayOpacity", 0, 0.4), Percent("Horizontal position", "backgroundOffsetX", -1, 0), Percent("Vertical position", "backgroundOffsetY", -1, 0),
+            Ui.Wrapped("Photo folder matches image files to names, using the Person Images Folder in Settings › General. Planning Center uses each person's profile photo. A background image chosen here always wins.", 11));
     }
 
     private static Grid Wide(string label, Control field)
@@ -617,7 +650,9 @@ public sealed class Inspector : UserControl
                 changed(usual);
             }
         }
-        var name = Ui.Column(0, Ui.Text(label));
+        var title = Ui.Text(label);
+        title.TextWrapping = TextWrapping.Wrap;
+        var name = Ui.Column(0, title);
         if (note is not null) name.Children.Add(note);
         name.VerticalAlignment = VerticalAlignment.Center;
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("104,*,46,16,24"), ColumnSpacing = 5 };

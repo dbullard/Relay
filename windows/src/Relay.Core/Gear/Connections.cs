@@ -125,6 +125,9 @@ public sealed class Connections
     public IReadOnlyList<ResolumeProfile> Resolume => [.. List("resolume").OfType<JsonObject>().Select(o => new ResolumeProfile(o))];
     public IReadOnlyList<ProPresenterProfile> ProPresenter => [.. List("proPresenter").OfType<JsonObject>().Select(o => new ProPresenterProfile(o))];
 
+    public IReadOnlyList<LightProfile> Lights => [.. List(LightProfile.Kind).OfType<JsonObject>().Select(o => new LightProfile(o))];
+    public IReadOnlyList<CompanionProfile> Companions => [.. List(CompanionProfile.Kind).OfType<JsonObject>().Select(o => new CompanionProfile(o))];
+
     /// <summary>Mixers and wireless receivers.</summary>
     public IReadOnlyList<DeviceProfile> Devices => [.. List("devices").OfType<JsonObject>().Select(o => new DeviceProfile(o))];
     public DeviceProfile? Device(string? id) => id is null ? null : Devices.FirstOrDefault(d => Json.SameId(d.Id, id));
@@ -163,8 +166,11 @@ public sealed class Connections
     {
         var list = List(kind);
         if (IndexOf(list, id) is var index and >= 0) list.RemoveAt(index);
-        secrets.Remove(id);
-        root.Obj("secrets")?.Remove(id.ToUpperInvariant());
+        // Some have more than one, under their id with a word behind it.
+        bool IsOf(string key) => key.Equals(id, StringComparison.OrdinalIgnoreCase) || key.StartsWith(id + ".", StringComparison.OrdinalIgnoreCase);
+        foreach (string key in secrets.Keys.Where(IsOf).ToList()) secrets.Remove(key);
+        if (root.Obj("secrets") is { } saved)
+            foreach (string key in saved.Select(s => s.Key).Where(IsOf).ToList()) saved.Remove(key);
         Save();
     }
 

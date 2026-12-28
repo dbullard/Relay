@@ -10,10 +10,12 @@ using System.Text.Json.Nodes;
 namespace Relay.Core.Gear;
 
 /// <summary>Gear didn't answer, or answered something else. The message is written for the person.</summary>
-public sealed class GearException(string message, bool answered = false) : Exception(message)
+public sealed class GearException(string message, bool answered = false, bool timedOut = false) : Exception(message)
 {
     /// <summary>It did answer, but refused. Trying it another way won't help.</summary>
     public bool Answered { get; } = answered;
+    /// <summary>No answer came, so what was asked may still have happened.</summary>
+    public bool TimedOut { get; } = timedOut;
 }
 
 public interface IGearSocket : IDisposable
@@ -38,12 +40,17 @@ public sealed class GearNetwork
 {
     // Gear is on the local network, so a computer's web proxy never applies.
     private readonly HttpClient http;
+    /// <summary>For services on the internet, which may be behind that proxy.</summary>
+    private readonly HttpClient web;
 
-    public GearNetwork(HttpMessageHandler? handler = null) =>
+    public GearNetwork(HttpMessageHandler? handler = null)
+    {
+        web = new(handler ?? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = Timeout.InfiniteTimeSpan };
         http = new(handler ?? new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(3), PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+    }
 
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
@@ -102,10 +109,33 @@ public sealed class GearNetwork
     /// <summary>A secure read from gear with its own certificate: address, path, password, trusted fingerprint.</summary>
     public Func<Endpoint, string, string, string?, CancellationToken, Task<(JsonNode? Answer, string? Untrusted)>> GetPinned { get; init; } = PinnedWeb.Get;
 
+    /// <summary>
+    /// A secure connection to gear with its own certificate, and that certificate's fingerprint. With no trusted
+    /// one yet, any is taken, and the caller remembers it.
+    /// </summary>
+    public Func<Endpoint, string?, CancellationToken, Task<(Stream Stream, string Fingerprint)>> OpenTls { get; init; } = PinnedWeb.Open;
+
+    /// <summary>A request to a Hue bridge: method, address, path, key, body, and the ID of the bridge it has to be. The last part of the answer is the bridge that gave it.</summary>
+    public Func<HttpMethod, string, string, string, JsonNode?, string?, CancellationToken, Task<(int Status, byte[] Body, string? Bridge)>> AskHue { get; init; } = HueWeb.Ask;
+
     public async Task<byte[]> Send(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
         JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
     {
-        if (endpoint.Url(path) is not { } url) throw new GearException($"{endpoint} isn't an address Relay can use.");
+        var (status, answer) = await Ask(method, endpoint, path, limit, stop, body, headers);
+        return status is >= 200 and < 300 ? answer : throw new GearException($"It answered with error {status}.", true);
+    }
+
+    /// <summary>The same, for gear whose status says more than that it didn't work.</summary>
+    public Task<(int Status, byte[] Body)> Ask(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
+        JsonNode? body = null, Action<HttpRequestHeaders>? headers = null) =>
+        Fetch(http, method, endpoint.Url(path) ?? throw new GearException($"{endpoint} isn't an address Relay can use."), limit, stop, body, headers);
+
+    /// <summary>The same, for a service on the internet.</summary>
+    public Task<(int Status, byte[] Body)> AskWeb(HttpMethod method, Uri url, TimeSpan limit, CancellationToken stop, JsonNode? body = null, Action<HttpRequestHeaders>? headers = null) =>
+        Fetch(web, method, url, limit, stop, body, headers);
+
+    private static async Task<(int Status, byte[] Body)> Fetch(HttpClient http, HttpMethod method, Uri url, TimeSpan limit, CancellationToken stop, JsonNode? body, Action<HttpRequestHeaders>? headers)
+    {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.ParseAdd("application/json, */*");
         headers?.Invoke(request.Headers);
@@ -115,10 +145,9 @@ public sealed class GearNetwork
         try
         {
             using var response = await http.SendAsync(request, limited.Token);
-            if (!response.IsSuccessStatusCode) throw new GearException($"It answered with error {(int)response.StatusCode}.", true);
-            return await response.Content.ReadAsByteArrayAsync(limited.Token);
+            return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(limited.Token));
         }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new GearException("The request timed out."); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new GearException("The request timed out.", timedOut: true); }
         catch (Exception e) when (e is HttpRequestException or IOException) { throw new GearException(Reason(e)); }
     }
 

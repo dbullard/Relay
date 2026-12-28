@@ -147,9 +147,12 @@ public sealed class MidiTimecode
         run.Locate(new TimecodeValue(message[5] & 0x1F, message[6] & 0x3F, message[7] & 0x3F, message[8] & 0x1F).Number(rate), rate, at);
     }
 
-    public TimecodeReading Read(long now)
+    public TimecodeReading Read(long now) => Anchor(now)?.Read(now) ?? new(TimecodeStatus.NoSignal);
+
+    /// <summary>What it counts from, or null without a signal. Other computers get this.</summary>
+    public TimecodeAnchor? Anchor(long now)
     {
         run.Check(now);
-        return run.Anchor?.Read(now) ?? new(TimecodeStatus.NoSignal);
+        return run.Anchor;
     }
 }

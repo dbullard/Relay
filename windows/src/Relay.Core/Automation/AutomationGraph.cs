@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Relay.Core.Gear;
 
 namespace Relay.Core.Automation;
 
@@ -27,6 +28,8 @@ public static class Ports
     public static string Toggle(string id, bool on) => $"toggle:{id}:{(on ? "on" : "off")}";
     public static string Sequence(string id, int step) => $"sequence:{id}:{step}";
     public static string Button(string id, string buttonId) => $"button:{id}:{buttonId}";
+    /// <summary>What a smart light did: "success", "failure" or "currentState".</summary>
+    public static string Light(string id, string outcome) => $"smartlight:{id}:{outcome}";
 
     /// <summary>One of a Word Trigger's rules.</summary>
     public static string Rule(string id, string ruleId) => $"wordTrigger:{id}:rule:{ruleId}";
@@ -77,6 +80,10 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
     public static string TileNodeId(string tabId, string groupKey) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(tabId.ToUpperInvariant() + "|" + groupKey))[..16], bigEndian: true).ToString("D").ToUpperInvariant();
 
+    /// <summary>The id of a Console node from before one node could be pointed at another console.</summary>
+    public static string DeviceNodeId(string deviceId) =>
+        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(deviceId.ToUpperInvariant()))[..16], bigEndian: true).ToString("D").ToUpperInvariant();
+
     // Links
 
     public string? OwnerOf(string port, string? fallback)
@@ -124,6 +131,21 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         var created = defaults();
         entries[id.ToUpperInvariant()] = created;
         return created;
+    }
+
+    /// <summary>Something else a node keeps, such as a console's actions, in a table of its own.</summary>
+    public JsonNode? Part(string table, string id) => Json.Obj(table) is not { } entries ? null
+        : entries[id] ?? entries.FirstOrDefault(e => Relay.Core.Json.SameId(e.Key, id)).Value;
+
+    public void SetPart(string table, string id, JsonNode? value)
+    {
+        if (Json.Obj(table) is not { } entries)
+        {
+            if (value is null) return;
+            Json[table] = entries = [];
+        }
+        foreach (string key in entries.Select(e => e.Key).Where(k => Relay.Core.Json.SameId(k, id)).ToList()) entries.Remove(key);
+        if (value is not null) entries[id.ToUpperInvariant()] = value;
     }
 
     public JsonObject SettingsToEdit(GraphNode node) => SettingsToEdit(node.Kind.Table!, node.Id, node.Kind.Defaults!);
@@ -210,7 +232,9 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         _ when node.Kind.Role is NodeRole.Action or NodeRole.DestinationAction or NodeRole.ConsoleDestination or NodeRole.VistaDestination or NodeRole.Unknown => [],
         NodeCatalog.Transcription when (Settings(node).Arr("rules") ?? []) is { Count: > 0 } rules =>
             [.. rules.OfType<JsonObject>().Select(r => (Ports.Rule(node.Id, r.Str("id") ?? ""), r.Str("phrase")?.Trim() is { Length: > 0 } phrase ? phrase : "New rule"))],
-        // Outputs this app doesn't draw itself (a smart light's) come from the links that use them.
+        LightAction.Key => [.. new[] { ("success", "S"), ("failure", "F"), ("currentState", "T") }.Select(o => (Port: Ports.Light(node.Id, o.Item1), o.Item2))
+            .Where(o => Settings(node).Bool("showOutputPorts") == true || Links.Any(l => l.IsEnabled && string.Equals(l.FromPort, o.Port, StringComparison.OrdinalIgnoreCase)))],
+        // Outputs this app doesn't draw itself come from the links that use them.
         _ when !node.Kind.OnWindows || node.Kind.Key is NodeCatalog.Button or NodeCatalog.Transcription or NodeCatalog.Words => LinkedOutputs(node),
         _ => [(Ports.Node(node.Id), "")],
     };
@@ -274,8 +298,7 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         foreach (string id in gone)
         {
             var node = Nodes[id];
-            if (node.Kind.Table is { } table && Json.Obj(table) is { } entries)
-                foreach (string key in entries.Select(e => e.Key).Where(k => Relay.Core.Json.SameId(k, id)).ToList()) entries.Remove(key);
+            foreach (string table in node.Kind.Tables) SetPart(table, id, null);
             var instances = Json.Arr("moduleGroupNodeInstances")!;
             foreach (var instance in instances.OfType<JsonObject>().Where(i => Relay.Core.Json.SameId(i.Str("id"), id)).ToList()) instances.Remove(instance);
             if (Json["tileLayouts"] is JsonArray list)
@@ -310,6 +333,13 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
             var settings = from.Saved(node) is { } saved ? JsonNode.Parse(Renamed(saved.ToJsonString())) as JsonObject : null;
             var (x, y) = positions.GetValueOrDefault(node.Id);
             Add(node.Kind.Key, x + dx, y + dy, fresh[node.Id]);
+            foreach (string part in node.Kind.Also ?? [])
+            {
+                if (from.Part(part, node.Id) is not { } kept) continue;
+                var copy = JsonNode.Parse(Renamed(kept.ToJsonString()));
+                foreach (var row in (copy as JsonArray ?? []).OfType<JsonObject>().Where(o => o.ContainsKey("id"))) row["id"] = Relay.Core.Json.NewId();
+                SetPart(part, fresh[node.Id], copy);
+            }
             if (settings is null || node.Kind.Table is not { } table) continue;
             if (settings.ContainsKey("id")) settings["id"] = Relay.Core.Json.NewId();
             if (node.Kind.Key == "utility.variable")

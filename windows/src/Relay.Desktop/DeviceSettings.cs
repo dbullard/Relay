@@ -3,17 +3,18 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
 /// <summary>Settings › External Devices: the mixers and wireless receivers on this computer's list.</summary>
-public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfile>(gear)
+public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi, Batteries? batteries) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
 
     /// <summary>Only adds one device, and then says it's done.</summary>
-    public DeviceSettingsPage(Gear gear, Action done) : this(gear)
+    public DeviceSettingsPage(Gear gear, IMidiPorts midi, Action done) : this(gear, midi, (Batteries?)null)
     {
         Done = done;
         Edit(New(), true);
@@ -40,18 +41,21 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
         }
     }
     private string? password;
+    private bool? sendsSnippets;
+    private string? drawn;
+    private BatteryNamesCard? card;
 
     protected override string Kind => "devices";
     protected override string Title => "External Devices";
     protected override string Noun => "Device";
     protected override string AddLabel => "Add Device";
     protected override string Heading => "Devices";
-    protected override string Intro => "Consoles and wireless receivers Relay can show and control. Click one to change its settings.";
+    protected override string Intro => "Add the mixers, wireless receivers and lighting consoles Relay should talk to. Modules show their status, and automations send to them.";
     protected override string Empty => "No Devices Yet. Scan your network to find mixers and wireless receivers, or add a device by IP address.";
     protected override string Footnote => "Click a device to edit it. This list stays on this PC: a dashboard only remembers which device each tile shows.";
 
     protected override Button Help => SettingsPanel.Help("How to add devices", "Add Devices",
-        "Relay reads Shure and Sennheiser wireless, KLANG processors, and meters from X32, M32, WING and DiGiCo consoles.",
+        "Relay reads Shure and Sennheiser wireless, KLANG processors, and meters from X32, M32, WING and DiGiCo consoles. Automations can send to those, to Allen & Heath, Yamaha and Avid consoles, and to Vista lighting.",
         "1. Give this PC a wired connection to the same network as the device.\n2. Scan Network finds most of them. Add the rest by IP address, and pick their model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
         + "4. On a Sennheiser receiver, turn on third-party access where it has that setting.\n5. The first time, Windows may ask to let Relay through its firewall. Allow it, or answers can't come back.");
 
@@ -89,13 +93,36 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
             case DeviceProfile.Klang when Gear.HoldKlang(item) is { } lease:
                 using (lease) await Answer(() => lease.Value.Phase == KlangPhase.Online, () => lease.Value.Failure);
                 return;
+            case DeviceProfile.Console when !ConsoleMetersSettings.Models.Contains(item.ModelId ?? "") && item.Model is not null:
+                // Only that it lets Relay in. Nothing is sent.
+                try { await using var _ = await Gear.Network.OpenTcp(item.Endpoint, default); }
+                catch (Exception e) when (e is not GearException) { throw new GearException(GearNetwork.Reason(e)); }
+                return;
             case DeviceProfile.Console when Gear.HoldMeters(item) is { } held:
                 using (held.Lease) await Answer(() => held.Source.Frame is not null, () => held.Source.Failure);
                 return;
+            case DeviceProfile.Console when ConsoleNames.CanRead(item):
+                bool heard = false;
+                using (var stop = new CancellationTokenSource())
+                {
+                    _ = ConsoleNames.Read(item, Gear.Network, (_, _) =>
+                    {
+                        heard = true;
+                        stop.Cancel();
+                    }, stop.Token);
+                    try { await Answer(() => heard, () => null); }
+                    finally { stop.Cancel(); }
+                }
+                return;
+            case DeviceProfile.Console when item.NameLimit() is not null:
+                throw new GearException("Relay only sends to this one, so it can't tell whether it's there.");
             default:
-                throw new GearException(item.Model is null ? "Pick its model so Relay knows how to read it." : "Relay for Windows can't read this one yet. It's kept for Relay for Mac.");
+                throw new GearException("Pick its model so Relay knows how to talk to it.");
         }
     }
+
+    protected override bool Answers(DeviceProfile item) => item.Kind != DeviceProfile.Vista
+        && (item.Kind != DeviceProfile.Console || item.ModelId is not ("Yamaha_DM7" or "Yamaha_Rivage" or "Yamaha_CL_QL") && (item.ModelId != "Avid_VenueS6L" || item.Json.Str("venueTransportMode") != "udp"));
 
     private async Task Answer(Func<bool> answered, Func<string?> problem)
     {
@@ -132,12 +159,14 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
     protected override Control[] Fields(DeviceProfile item)
     {
         // Lines that matter to one kind only are drawn again when the kind or model changes.
+        (password, sendsSnippets) = item.Id == drawn ? (password, sendsSnippets) : (null, null);
+        drawn = item.Id;
         void Change(Action change)
         {
             change();
             Refresh();
         }
-        var kinds = DeviceProfile.Kinds.Where(k => k.Kind != DeviceProfile.Vista || item.Kind == DeviceProfile.Vista).ToList();
+        var kinds = DeviceProfile.Kinds.Select(k => (k.Kind, k.Kind == DeviceProfile.Vista ? $"{k.Name} · Preview" : k.Name)).ToList();
         var fields = new List<Control?>
         {
             Wide("Name", Ui.Field("Name", item.Name, v => item.Name = v.Trim(), "Rack A")),
@@ -146,17 +175,18 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
                 item.Kind = kind;
                 item.ModelId = item.Models.FirstOrDefault()?.Id;
                 item.Endpoint = item.Endpoint with { Port = DeviceProfile.UsualPort(kind, item.ModelId) };
+                if (kind == DeviceProfile.Vista && item.Json.Str("vistaConsoleTarget") is null) item.Json["vistaConsoleTarget"] = "EX1";
+                Chosen(item);
             }))),
         };
         if (item.Models.Count > 0)
         {
-            // Consoles Relay can't read here are only offered when a Mac saved one.
-            var models = item.Models.Where(m => m.Id == item.ModelId || item.Kind != DeviceProfile.Console || ConsoleMetersSettings.Models.Contains(m.Id))
-                .Select(m => (m.Id, m.IsPreview ? $"{m.Name} · Preview" : m.Name)).ToList();
+            var models = item.Models.Select(m => (m.Id, m.IsPreview ? $"{m.Name} · Preview" : m.Name)).ToList();
             fields.Add(Ui.Setting("Model", Ui.Choice("Model", models, item.ModelId ?? "", id => Change(() =>
             {
                 item.ModelId = id;
                 item.Endpoint = item.Endpoint with { Port = DeviceProfile.UsualPort(item.Kind, id) };
+                Chosen(item);
             }))));
         }
         bool digico = item.Kind == DeviceProfile.Console && item.ModelId == "DiGiCo";
@@ -175,7 +205,9 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
         {
             case DeviceProfile.Shure: fields.AddRange(Shure(item)); break;
             case DeviceProfile.Sennheiser: fields.AddRange(Sennheiser(item)); break;
-            case DeviceProfile.Klang: fields.AddRange(Klang(item)); break;
+            case DeviceProfile.Klang: fields.Add(new KlangPanel(Gear, item)); break;
+            case DeviceProfile.Console: fields.AddRange(Console(item, Change)); break;
+            case DeviceProfile.Vista: fields.AddRange(Vista(item)); break;
         }
         fields.Add(Wide("Notes", Ui.Field("Notes", item.Notes, v => item.Notes = v, "Where it is, or who looks after it")));
         return [.. fields.OfType<Control>()];
@@ -207,8 +239,7 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
     {
         if (item.ModelId == SennheiserModels.Spectera)
         {
-            password = null;
-            var secret = Ui.Field("Password", Gear.Connections.Secret(item.Id), v => password = v, "From LinkDesk or the Spectera WebUI");
+            var secret = Ui.Field("Password", password ?? Gear.Connections.Secret(item.Id), v => password = v, "From LinkDesk or the Spectera WebUI");
             secret.PasswordChar = '•';
             yield return Wide("Password", secret);
             yield return Note("Relay reads a Spectera over HTTPS on port 443. The password is stored encrypted on this PC. The first time, Relay shows the Base Station's certificate and sends nothing until you trust it.");
@@ -218,24 +249,154 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
         yield return Note("How often Relay asks this receiver for battery, RF and audio levels in Live mode. Every tile showing it uses this rate.");
     }
 
-    /// <summary>These take effect at once: they're about this PC, not the processor, and tiles read them on every press.</summary>
-    private IEnumerable<Control> Klang(DeviceProfile item)
+    /// <summary>What a console needs from the moment its model is picked.</summary>
+    private static void Chosen(DeviceProfile item)
     {
-        var control = Gear.KlangControl(item);
-        Control Allow(string label, string key, bool on) => Ui.Setting(label, Ui.Switch(label, on, value => Gear.Connections.EditSettings("klangControl", all =>
+        var json = item.Json;
+        if (item.Kind != DeviceProfile.Console) return;
+        string? part = item.ModelId switch { "AH_dLive" => "dlive_mixrack", "AH_Avantis" => "avantis", "AH_SQ" => "sq", "AH_Qu" => "qu", _ => null };
+        if (part is null) json.Remove("consoleSubmodelIdentifier");
+        else json["consoleSubmodelIdentifier"] = part;
+        if (item.ModelId is not "AH_dLive") json["consoleUseTLS"] = false;
+        if (item.ModelId is "Behringer_X32" or "Midas_M32" && json.Int("consoleListenPort") is null) json["consoleListenPort"] = 8000;
+        if (item.ModelId == "Avid_VenueS6L" && json.Str("venueTransportMode") is null) json["venueTransportMode"] = "tcp";
+    }
+
+    private IEnumerable<Control> Console(DeviceProfile item, Action<Action> change)
+    {
+        var json = item.Json;
+        Control Channel(int usual) => Ui.Setting("MIDI Channel", Ui.Choice("MIDI Channel", [.. Enumerable.Range(1, 16).Select(n => (n, $"{n}"))], (json.Int("consoleBaseMidiChannel") ?? usual) + 1, n => json["consoleBaseMidiChannel"] = n - 1));
+        switch (item.ModelId)
         {
-            if (all.Obj(item.Id) is not { } mine) all[item.Id] = mine = [];
-            mine[key] = value;
-        })));
-        yield return Allow("Let Relay Control This Processor", "isEnabled", control.IsEnabled);
-        yield return Note("The KLANG Cue tile can then choose what the cue output plays. This only applies to this PC. Until it's on, Relay only reads from the processor and never changes a mix.");
-        yield return Allow("Engineer Cue", "allowsCue", control.AllowsCue);
-        yield return Note("Play any mix on the processor’s cue output. Musicians’ mixes don’t change.");
+            case null:
+                yield return Note("Choose the closest model. It decides which commands Relay can send.");
+                yield break;
+            case "Behringer_X32" or "Midas_M32":
+                bool snippets = sendsSnippets ?? Gear.Connections.Settings(GearAutomation.SnippetMode)?.Str(item.Id) == "snippets";
+                yield return Ui.Setting("Send the rundown as", Ui.Choice("Send the rundown as", [(false, "Cues"), (true, "Snippets")], snippets, on => sendsSnippets = on));
+                yield return Note("Relay creates or renames these on the console when you send the rundown.");
+                break;
+            case "AH_dLive":
+                bool isSurface = json.Str("consoleSubmodelIdentifier") == "dlive_surface", isSecure = json.Bool("consoleUseTLS") == true;
+                void Reach(bool surface, bool secure)
+                {
+                    (json["consoleSubmodelIdentifier"], json["consoleUseTLS"]) = (surface ? "dlive_surface" : "dlive_mixrack", secure);
+                    item.Endpoint = item.Endpoint with { Port = surface ? secure ? 51329 : 51328 : secure ? 51327 : 51325 };
+                }
+                yield return Ui.Setting("Connection Target", Ui.Choice("Connection Target", [(false, "MixRack"), (true, "Surface")], isSurface, on => change(() => Reach(on, isSecure))));
+                yield return Note("Use MixRack for channel names and scene recall. Surface uses ports 51328/51329, which aren't in Allen & Heath's document, so check it on your system before relying on it.");
+                yield return Ui.Setting("Use TLS", Ui.Switch("Use TLS", isSecure, on => change(() => Reach(isSurface, on))));
+                if (isSecure)
+                {
+                    yield return Ui.Setting("TLS User Profile", Ui.Choice("TLS User Profile", [.. Enumerable.Range(1, 16).Select(n => (n, $"{n}"))], json.Int("consoleTLSUserProfile") ?? 1, n => json["consoleTLSUserProfile"] = n));
+                    var secret = Ui.Field("TLS Password", password ?? Gear.Connections.Secret(item.Id), v => password = v);
+                    secret.PasswordChar = '•';
+                    yield return Wide("TLS Password", secret);
+                    yield return Note("Relay uses dLive TLS profile 1 unless you choose another profile. Leave the password blank if that dLive user profile has no password.");
+                    if (json.Str("consoleTLSCertificateSHA256") is { Length: > 0 } trusted)
+                    {
+                        yield return Note("Trusted certificate (SHA-256)\n" + string.Join(':', trusted.Chunk(2).Select(pair => new string(pair))));
+                        yield return Ui.Row(8, Ui.Plain("Forget Certificate", () => change(() => json.Remove("consoleTLSCertificateSHA256"))));
+                        yield return Note("Relay only accepts this certificate. If the console was replaced or reset, forget it and Relay will trust the next one it sees.");
+                    }
+                    else yield return Note("Relay will trust the console's certificate the first time it connects over TLS, then refuse any other certificate.");
+                }
+                yield return Channel(0x0B);
+                break;
+            case "AH_Avantis" or "AH_SQ":
+                yield return Note($"{(item.ModelId == "AH_SQ" ? "SQ" : "Avantis")} uses Allen & Heath TCP external control.");
+                yield return Channel(0x0B);
+                break;
+            case "AH_Qu":
+                yield return Channel(0);
+                yield return Note("Works with Qu-5, Qu-6 and Qu-7. Qu-16, Qu-24 and Qu-32 aren't supported yet. Match the MIDI channel set on the console.");
+                break;
+            case "Yamaha_DM7":
+                yield return Ui.Setting("Scene Bank", Ui.Choice("Scene Bank", [("scene_a", "Scene A"), ("scene_b", "Scene B")], json.Str("yamahaDm7SceneBank") ?? "scene_a", v => json["yamahaDm7SceneBank"] = v));
+                break;
+            case "Yamaha_CL_QL":
+                foreach (var field in Yamaha(json, change)) yield return field;
+                break;
+            case "Behringer_Wing":
+                yield return Note("OSC-based console (UDP port 2223). Channel mute, level, pan, and scene recall are available via Standard Console Actions once linked to a trigger.");
+                break;
+            case "Avid_VenueS6L":
+                foreach (var field in Venue(item, change)) yield return field;
+                break;
+        }
+        if (ConsoleAbilities.Of(item).Stores == true)
+        {
+            int kept = json.Bool("consoleExistingSnapshots") == true ? json.Int("consoleExistingSnapshotCount") ?? 0 : 0;
+            yield return Ui.Setting("Keep snapshots already on the console", Ui.Number("Keep snapshots already on the console", kept, 0, 999, v => (json["consoleExistingSnapshotCount"], json["consoleExistingSnapshots"]) = ((int)v, v > 0)));
+            yield return Note("Relay writes rundown snapshots after this many. Raise it to keep snapshots you've already made.");
+        }
+        yield return Note("To control it, add this console to an Automation tab, link a Trigger node to it, then add actions.");
+    }
+
+    private IEnumerable<Control> Yamaha(JsonObject json, Action<Action> change)
+    {
+        yield return Note("MIDI-only Yamaha console. Scene recall uses Program Change mapping.");
+        yield return Wide("MIDI Output", NodeForm.MidiDevice(Ui, midi, json.Int("yamahaMidiOutputDestinationID"), v =>
+        {
+            if (v is null) json.Remove("yamahaMidiOutputDestinationID");
+            else json["yamahaMidiOutputDestinationID"] = v;
+        }, Refresh));
+        yield return Ui.Text("Scene Recall Mapping", 12, 600);
+        yield return Note("Map MIDI Program Change values to Yamaha scene numbers (format: 4.00).");
+        if (json.Arr("yamahaProgramChangeMappings") is not { } mappings) json["yamahaProgramChangeMappings"] = mappings = [];
+        if (mappings.Count == 0) yield return Note("No mappings yet.");
+        foreach (var mapping in mappings.OfType<JsonObject>().ToList())
+        {
+            int number = mappings.IndexOf(mapping) + 1;
+            yield return Ui.Split(Ui.Row(8, Ui.Text("PC", 12, 400, Ui.Secondary), Ui.Number($"Program {number}", mapping.Int("program") ?? 0, 0, 127, v => mapping["program"] = (int)v),
+                Left(Ui.Field($"Scene {number}", mapping.Str("sceneNumber") ?? "", v => mapping["sceneNumber"] = v.Trim(), "Scene (e.g. 4.00)"), 140)),
+                Ui.Plain("Remove", () => change(() => mappings.Remove(mapping)), Ui.Red));
+        }
+        yield return Ui.Row(8, Ui.Plain("Add Mapping", () => change(() => mappings.Add(new JsonObject { ["id"] = Json.NewId(), ["program"] = 0, ["sceneNumber"] = "1.00" }))));
+    }
+
+    private static IEnumerable<Control> Venue(DeviceProfile item, Action<Action> change)
+    {
+        var json = item.Json;
+        bool isTcp = json.Str("venueTransportMode") != "udp";
+        yield return Port("Port", item.Endpoint.Port, port => item.Endpoint = item.Endpoint with { Port = port });
+        yield return Note("VENUE's OSC (software 8.2+) is routed through its own Events system — there's no fixed address scheme. Enter the address template each action should send; it must match an Event you've configured on the console (Control → OSC). Use {channel} for mute/level/pan and {scene} for scene recall.");
+        yield return Ui.Setting("Transport", Ui.Choice("Transport", [("tcp", "TCP (S6L set to TCP Server)"), ("udp", "UDP (ECx network only)")], isTcp ? "tcp" : "udp", v => change(() => json["venueTransportMode"] = v)));
+        yield return Note(isTcp ? "Relay connects to the S6L. On the console, set this OSC slot to TCP Server, with the same port." : "The S6L accepts OSC over UDP only on its ECx network, so this PC must be on that network.");
+        if (isTcp)
+        {
+            yield return Ui.Setting("OSC version", Ui.Choice("OSC version", [("slip", "OSC 1.1 (SLIP)"), ("lengthPrefix", "OSC 1.0 (length prefix)")], json.Str("venueOSCFraming") ?? "slip", v => json["venueOSCFraming"] = v));
+            yield return Note("Match the OSC version set for this slot on the S6L (1.1, or 1.0/Auto).");
+        }
+        yield return Note("Mute sends true or false, for a Boolean trigger. Level sends whole dB (for example -10) and pan sends -100 (left) to 100 (right), for an Integer trigger. Scene recall sends true, for a Message Received trigger.");
+        foreach (var (label, kind, hint) in new[] { ("Mute address", "mute", "/relay/ch/{channel}/mute"), ("Level address", "level", "/relay/ch/{channel}/level"), ("Pan address", "pan", "/relay/ch/{channel}/pan"), ("Scene recall address", "sceneRecall", "/relay/scene/{scene}/recall") })
+            yield return Wide(label, Ui.Field(label, json.Str(ConsoleNode.VenueAddress(kind)) ?? "", v => json[ConsoleNode.VenueAddress(kind)] = v.Trim(), hint));
+    }
+
+    private static IEnumerable<Control> Vista(DeviceProfile item)
+    {
+        yield return Port("Port", item.Endpoint.Port, port => item.Endpoint = item.Endpoint with { Port = port });
+        yield return Wide("Console Target", Left(Ui.Field("Console Target", item.Json.Str("vistaConsoleTarget") ?? "", v => item.Json["vistaConsoleTarget"] = v.Trim(), "EX1"), 120));
+        yield return Note("Which console on the Vista network takes the commands, such as EX1.");
+    }
+
+    /// <summary>One card for as long as the console is open here, so drawing the fields again doesn't lose its Undo.</summary>
+    protected override Control? Beside(DeviceProfile item)
+    {
+        if (Gear.Connections.Device(item.Id)?.NameLimit() is null) return null;
+        if (batteries is null) return null;
+        if (card?.ConsoleId != item.Id) card = new(item.Id, Gear, batteries);
+        (card.Parent as Panel)?.Children.Remove(card);
+        return card;
     }
 
     protected override void Saved(DeviceProfile item)
     {
+        // The card saves by itself, so the copy being edited has these as they were.
+        if (Gear.Connections.Device(item.Id)?.Json.Obj("batteryNames") is { } names) item.Json["batteryNames"] = names.DeepClone();
+        if (Gear.Connections.Device(item.Id)?.Json.Str("consoleTLSCertificateSHA256") is { } certificate) item.Json["consoleTLSCertificateSHA256"] = certificate;
         untrusted.Remove(item.Id);
-        if (password is not null && item.Kind == DeviceProfile.Sennheiser) Gear.Connections.SetSecret(item.Id, password);
+        if (sendsSnippets is { } snippets) Gear.Connections.EditSettings(GearAutomation.SnippetMode, all => all[item.Id] = snippets ? "snippets" : "cues");
+        if (password is not null && item.Kind is DeviceProfile.Sennheiser or DeviceProfile.Console) Gear.Connections.SetSecret(item.Id, password);
     }
 }

@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Relay.Core.Gear;
+using Relay.Core.SharedValues;
 
 namespace Relay.Core.Automation;
 
@@ -18,7 +20,8 @@ public interface IAutomationGear
     /// <summary>What it would do, in words. Says so when it couldn't.</summary>
     string Describe(string actionKey, JsonObject settings);
 
-    Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings);
+    /// <param name="source">What asked for it, for gear that keeps a list of what Relay changed.</param>
+    Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings, string source = "Automation");
 }
 
 public enum NodeRun { Sending, Sent, Failed, NotSent }
@@ -58,8 +61,9 @@ public sealed class AutomationRuntime
     private bool wasLive, launched;
     private string? shownTab;
 
-    public AutomationRuntime(DashboardSession session, IAutomationOutput output, IAutomationHost host, AutomationSandbox? sandbox = null)
+    public AutomationRuntime(DashboardSession session, IAutomationOutput output, IAutomationHost host, AutomationSandbox? sandbox = null, SharedValueStore? values = null)
     {
+        Sources = new(values) { File = () => session.File, Shown = () => session.Tab };
         (this.session, this.output, this.host, this.sandbox) = (session, output, host, sandbox ?? AutomationSandbox.Shared);
         session.Opened += OnOpened;
         session.Changed += OnSessionChanged;
@@ -77,6 +81,9 @@ public sealed class AutomationRuntime
     /// computer running the automations. Presses here still send. Null when this computer sends.
     /// </summary>
     public Func<string?>? RunnerHold { get; set; }
+
+    /// <summary>Shared Values, rosters and channel names, for what automations read.</summary>
+    public GraphSources Sources { get; }
 
     /// <summary>ProPresenter, Resolume, KLANG and the music players. Null when there are none to send to.</summary>
     public IAutomationGear? Equipment { get; set; }
@@ -106,6 +113,9 @@ public sealed class AutomationRuntime
         statuses[id] = new(run, detail, Now());
         NodeChanged?.Invoke(id);
     }
+
+    private SharedValueStore Values => Sources.Values;
+    private readonly ValueTriggers valueTriggers = new();
 
     private IReadOnlyList<Board> Boards => boards ??= session.File is { } file ? AutomationBoards.Running(file) : [];
 
@@ -229,6 +239,7 @@ public sealed class AutomationRuntime
             if (!sandbox.IsOn && RunnerHold?.Invoke() is not null) HeardForAnother?.Invoke(new(nodeId, heard, payload.Text, payload.Number, payload.Boolean));
         }
         fires[nodeId] = (fires.GetValueOrDefault(nodeId).Count + 1, now);
+        Values.HearTrigger(nodeId, payload.Text, payload.Number, payload.Boolean, now);
         NodeChanged?.Invoke(nodeId);
 
         var node = board.Graph.Nodes[nodeId];
@@ -284,11 +295,12 @@ public sealed class AutomationRuntime
     }
 
     /// <summary>The Run button on an action.</summary>
-    public Task RunAction(string nodeId)
+    /// <param name="part">For a Console node's Test buttons: "actions", "names" or "snapshots".</param>
+    public Task RunAction(string nodeId, string? part = null)
     {
         if (BoardOf(nodeId) is not { } board || !board.Graph.Nodes.TryGetValue(nodeId, out var node)) return Task.CompletedTask;
         var flow = new Flow(board.TabId, board.Graph, new(nodeId), null, true, sandbox.IsOn, flows.Token);
-        return Perform(node, flow);
+        return Perform(node, flow, null, part);
     }
 
     private Task Match(Board board, GraphNode node, string source, Payload payload, double cooldown = 0)
@@ -328,6 +340,11 @@ public sealed class AutomationRuntime
             if (lastMatch.TryGetValue(node.Id, out var last) && now >= last && (now - last).TotalSeconds < Math.Max(every, cooldown) - Math.Min(0.25, every * 0.25)) continue;
             running.Add(Match(board, node, "runtime.time", new(node.Id)));
         }
+        // Relay's own values only count while it's listening for them, which is in Live Mode.
+        if (!session.IsLive) valueTriggers.Clear();
+        else
+            foreach (var (node, value) in valueTriggers.Check([.. Watching("moduleGroup.valueTrigger").Select(t => (t.NodeId, ValueRule.From(t.Settings)))], now, Values.Reading))
+                running.Add(Happened(node, "value", value.Display, value.AsNumber, 0, value.AsBoolean));
         return Task.WhenAll(running);
     }
 
@@ -339,6 +356,7 @@ public sealed class AutomationRuntime
     public Task Osc(OscMessage message, int port, bool isMainPort)
     {
         var (text, number, boolean) = message.Values();
+        Values.HearOsc(message.Address, text, number, boolean, Now());
         return Task.WhenAll(Triggers("moduleGroup.oscReceive").Where(t =>
             (t.Settings.Bool("useCustomPort") == true ? t.Settings.Int("customListenPort") == port : isMainPort)
             && (t.Settings.Str("addressFilter")?.Trim() is not { Length: > 0 } address || address == message.Address.Trim()))
@@ -436,9 +454,9 @@ public sealed class AutomationRuntime
         [.. Triggers(kind).Where(t => t.Board.Graph.Downstream(t.Node.Id).Any()).Select(t => (t.Node.Id, t.Settings))];
 
     /// <param name="cooldown">Null for the trigger's own setting.</param>
-    public Task Happened(string nodeId, string source, string? text = null, double? number = null, double? cooldown = null) =>
+    public Task Happened(string nodeId, string source, string? text = null, double? number = null, double? cooldown = null, bool? boolean = null) =>
         BoardOf(nodeId) is { } board && board.Graph.Nodes.TryGetValue(nodeId, out var node)
-            ? Match(board, node, "runtime." + source, new(nodeId, text, number), cooldown ?? board.Graph.Settings(node).Num("cooldownSeconds") ?? 0) : Task.CompletedTask;
+            ? Match(board, node, "runtime." + source, new(nodeId, text, number, boolean), cooldown ?? board.Graph.Settings(node).Num("cooldownSeconds") ?? 0) : Task.CompletedTask;
 
     /// <summary>The gear nodes automations can send to, with their settings.</summary>
     public IEnumerable<JsonObject> Actions(string kind) =>
@@ -618,7 +636,7 @@ public sealed class AutomationRuntime
                 int steps = Math.Clamp(settings.Int("repeatCount") ?? 1, 1, 1000) * ports.Count;
                 return Repeat(0, steps, TimeSpan.FromMilliseconds(Math.Max(0, settings.Int("delayMs") ?? 0)), step => On(ports[step % ports.Count]), flow);
             case "utility.condition":
-                var check = GraphValues.Check(flow.Graph, node, flow.Payload, Now());
+                var check = GraphValues.Check(flow.Graph, node, flow.Payload, Now(), Sources);
                 conditions[node.Id] = check;
                 NodeChanged?.Invoke(node.Id);
                 if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, check.Result ? "true" : "false");
@@ -646,7 +664,7 @@ public sealed class AutomationRuntime
                 return [];
             case "utility.variable" or "utility": return [];
             default:
-                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow);
+                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow, connection.SourceId, visited: visited);
                 return [];
         }
     }
@@ -686,10 +704,12 @@ public sealed class AutomationRuntime
     /// <summary>These only show or keep something here, so nothing holds them back.</summary>
     private static bool StaysHere(string key) => key is "action.setVariable" or "action.notify";
 
-    private async Task Perform(GraphNode node, Flow flow)
+    /// <param name="source">The node that set it off, or null for a press of Run.</param>
+    /// <param name="visited">What this run went through to get here, for a node that goes on to others.</param>
+    private async Task Perform(GraphNode node, Flow flow, string? source = null, string? part = null, HashSet<string>? visited = null)
     {
         string key = node.Kind.Key;
-        var settings = flow.Graph.Settings(node);
+        var settings = Filled(node, flow, source, part);
         string command = key == "action.appControl" ? Choices.AppCommand(settings) : "";
         bool isHoldCommand = command is "holdAutomations" or "resumeAutomations" or "toggleHoldAutomations";
         if (flow.Hold is { } hold && !StaysHere(key) && !(isHoldCommand && flow.RunsHoldCommands))
@@ -703,24 +723,41 @@ public sealed class AutomationRuntime
             if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, "Not on Windows yet");
             return;
         }
-        var send = PreparedSend.From(key, settings);
+        if (key == "action.sendAllConsoles")
+        {
+            await SendAll(node, settings, flow);
+            return;
+        }
+        var send = PreparedSend.From(key, settings, Values);
         // Checked again here, so turning Sandbox Mode on stops an automation that's already running.
         if ((flow.IsSandboxed || sandbox.IsOn) && !StaysHere(key))
         {
             string text = send?.Text ?? (IsGear(key) ? Equipment?.Describe(key, settings) ?? "" : Choices.Name(Choices.AppCommands, command));
             sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
             Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
+            // No light answers, so go on as if it did what it was told.
+            if (key == LightAction.Key) await After(LightAction.From(settings).Problem, text);
             return;
+        }
+        // What's linked to a smart light's outputs, once it's known how it went.
+        async Task After(string? failure, string text)
+        {
+            var next = flow with { Payload = new(node.Id, failure ?? text), IsSandboxed = flow.IsSandboxed || sandbox.IsOn };
+            var before = visited ?? new(StringComparer.OrdinalIgnoreCase);
+            foreach (string outcome in failure is null ? ["success", "currentState"] : new[] { "failure" })
+                await Finish(Branches(node.Id, Ports.Light(node.Id, outcome), before, next));
         }
         switch (key)
         {
             case "action.notify":
-                string title = settings.Str("title") ?? "", message = settings.Str("message") ?? "";
+                string title = Values.Render(settings.Str("title") ?? ""), message = Values.Render(settings.Str("message") ?? "");
                 if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, $"{title}: {message}");
                 host.Notify(title, message, Math.Clamp(settings.Num("durationSeconds") ?? 3, 1, 60));
                 Report(node.Id, NodeRun.Sent);
                 break;
             case "action.setVariable":
+                settings = (JsonObject)settings.DeepClone();
+                settings["textValue"] = Values.Render(settings.Str("textValue") ?? "");
                 var target = settings.Str("targetVariableNodeId") is { } id && flow.Graph.Nodes.GetValueOrDefault(id) is { Kind.Key: "utility.variable" } found ? found : null;
                 if (flow.IsSandboxed)
                     sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, target is null ? "No variable chosen"
@@ -728,6 +765,11 @@ public sealed class AutomationRuntime
                 if (target is null)
                 {
                     Report(node.Id, NodeRun.Failed, "Choose a variable to set.");
+                    break;
+                }
+                if (GraphValues.FollowedValue(flow.Graph.Settings(target)) is not null)
+                {
+                    Report(node.Id, NodeRun.Failed, $"{flow.Graph.VariableName(target)} follows a variable from the Variables window, so it can’t be set here.");
                     break;
                 }
                 Store(flow, target, s => GraphValues.Set(s, settings, Now()));
@@ -740,11 +782,96 @@ public sealed class AutomationRuntime
                 Report(node.Id, NodeRun.Sending);
                 var (failure, detail) = send is not null ? await Send(send) : Equipment is not null ? await Equipment.Send(key, settings) : ("There’s nothing to send this to.", "");
                 Finished(node, failure, detail);
+                if (key == LightAction.Key) await After(failure, detail);
                 break;
         }
     }
 
-    private static bool IsGear(string key) => key is "action.proPresenterTrigger" or "action.resolumeTrigger" or "action.klang" or "action.musicPlayer";
+    /// <summary>A node's settings with what they stand for now: who's linked to it, the plan's items, and the values its texts name.</summary>
+    private JsonObject Filled(GraphNode node, Flow flow, string? source, string? part)
+    {
+        var settings = flow.Graph.Settings(node);
+        if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections());
+        if (node.Kind.Key == LightAction.Key) return LightAction.WithInput(settings, LinkedTexts(flow.Graph, node).FirstOrDefault(t => t.Trim().Length > 0));
+        if (node.Kind.Key == CompanionAction.Key) return WithText(settings, "variableValue");
+        if (node.Kind.Key is not (WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key)) return settings;
+        settings = (JsonObject)settings.DeepClone();
+        if (node.Kind.Key == VistaCommand.Key)
+        {
+            if ((flow.Payload.Number ?? (double.TryParse(flow.Payload.Text, CultureInfo.InvariantCulture, out double typed) ? typed : null)) is { } number) settings["payload"] = number;
+            return settings;
+        }
+        settings[WirelessSend.Linked] = new JsonArray([.. LinkedTexts(flow.Graph, node).Select(t => (JsonNode)t)]);
+        foreach (string field in new[] { "rawCommand", "path" })
+            if (settings.Str(field) is { } text) settings[field] = Values.Render(text);
+        if (settings.Str("jsonBody") is { } body) settings["jsonBody"] = Values.RenderJson(body);
+        return settings;
+    }
+
+    /// <summary>The settings with one text's variables filled in, leaving the board's own alone.</summary>
+    private JsonObject WithText(JsonObject settings, string field)
+    {
+        if (settings.Str(field) is not { } text || Values.Render(text) is var filled && filled == text) return settings;
+        settings = (JsonObject)settings.DeepClone();
+        settings[field] = filled;
+        return settings;
+    }
+
+    /// <summary>What the first source linked to a destination says.</summary>
+    public IReadOnlyList<string> LinkedTexts(AutomationGraph graph, GraphNode node) => graph.DataInput(node.Id) is { } input ? Sources.Texts(graph, input.Node, Now()) : [];
+
+    /// <summary>Sends everyone's names and the plan's snapshots to each console linked on the board, from the top down.</summary>
+    private async Task SendAll(GraphNode node, JsonObject settings, Flow flow)
+    {
+        bool names = settings.Bool("includeAssignments") != false, snapshots = settings.Bool("includeSnapshots") != false;
+        var positions = flow.Graph.Positions();
+        var linked = flow.Graph.Links.Where(l => l.IsEnabled).Select(flow.Graph.ToNode).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var asks = flow.Graph.Nodes.Values.Where(n => n.Kind.Key == ConsoleNode.Key && linked.Contains(n.Id))
+            .OrderBy(n => positions.GetValueOrDefault(n.Id).Y).ThenBy(n => positions.GetValueOrDefault(n.Id).X).ThenBy(n => n.Id, StringComparer.Ordinal)
+            .Select(n => ConsoleNode.AskNames(flow.Graph, n, from => Sources.TabOf(flow.TabId, from), Sources.Connections(), names, snapshots))
+            .Where(a => a.Str("deviceId") is not null).DistinctBy(a => a.Str("deviceId")!.ToUpperInvariant()).ToList();
+        string? problem = !names && !snapshots ? "Turn on Assignments or Snapshots first." : asks.Count == 0 ? "No console is linked on this board." : null;
+        // One that has nothing to take is passed over, as long as another has something.
+        var ready = asks.Where(a => ConsoleNode.Prepare(a, Sources.Connections()?.Device(a.Str("deviceId"))).Problem is null).ToList();
+        if (problem is null && ready.Count == 0) problem = "There’s nothing to send: no one has a channel on these consoles, and there’s no plan linked to them.";
+        if (flow.IsSandboxed || sandbox.IsOn)
+        {
+            string text = problem is not null ? $"Would fail. {problem}" : "Names and snapshots to the linked consoles\n" + string.Join("\n", ready.Select(a => Equipment?.Describe(ConsoleNode.Key, a)));
+            sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
+            Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
+            return;
+        }
+        if (problem is not null || Equipment is null)
+        {
+            Finished(node, problem ?? "There’s nothing to send this to.", "");
+            return;
+        }
+        Report(node.Id, NodeRun.Sending);
+        var stagger = TimeSpan.FromMilliseconds(Math.Clamp(settings.Int("staggerMs") ?? 0, 0, 60000));
+        var sending = new List<Task<(string? Failure, string Detail)>>();
+        foreach (var ask in ready)
+        {
+            // Hold, or leaving Live Mode, stops the consoles that haven't had theirs.
+            if (sending.Count > 0 && stagger > TimeSpan.Zero && !await Paused(stagger, flow) || sandbox.IsOn) break;
+            sending.Add(Equipment.Send(ConsoleNode.Key, ask));
+        }
+        var results = await Task.WhenAll(sending);
+        var failures = results.Select(r => r.Failure).OfType<string>().ToList();
+        if (results.Length < ready.Count) failures.Add($"Stopped after {results.Length} of {ready.Count} consoles.");
+        Finished(node, failures.Count > 0 ? string.Join(" ", failures) : null, $"Sent to {ready.Count} console{(ready.Count == 1 ? "" : "s")}");
+    }
+
+    /// <summary>For gear reached through this computer's MIDI outputs. Only while it's sending what <see cref="Perform"/> let through.</summary>
+    public bool SendMidi(byte[] bytes, int? port)
+    {
+        sentMidi.Add((Convert.ToHexString(bytes), Now()));
+        return output.SendMidi(bytes, port);
+    }
+
+    /// <summary>The same for a request to gear.</summary>
+    public Task<(bool Ok, string Text)> SendHttp(HttpSend request) => output.SendHttp(request);
+
+    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or CompanionAction.Key or LightAction.Key or "action.klang" or "action.musicPlayer";
 
     private void Finished(GraphNode node, string? failure, string detail) =>
         Report(node.Id, failure is null ? NodeRun.Sent : NodeRun.Failed, failure ?? detail);
@@ -770,8 +897,7 @@ public sealed class AutomationRuntime
                 return await output.SendOsc(osc.Host, osc.Port, osc.Message.ToBytes())
                     ? (null, $"Sent to {osc.Host}:{osc.Port}") : ("The OSC message couldn't be sent. Check the address and target.", "");
             case PreparedSend.MidiMessage midi:
-                sentMidi.Add((Convert.ToHexString(midi.Bytes), Now()));
-                return output.SendMidi(midi.Bytes, midi.Destination)
+                return SendMidi(midi.Bytes, midi.Destination)
                     ? (null, "") : ("The MIDI destination isn't available. Reconnect it or pick another destination.", "");
             case PreparedSend.Http http:
                 var (sent, text) = await output.SendHttp(http.Request);
@@ -797,14 +923,15 @@ public sealed class AutomationRuntime
             "midi" when action.Obj("midi") is { } midi => PreparedSend.FromMidi(Midi.Bytes(midi, "kind"), midi.Int("destinationID")),
             _ => null,
         };
-        string? gear = kind switch { "klang" => "action.klang", "music" => "action.musicPlayer", _ => null };
+        string? gear = kind switch { "klang" => "action.klang", "companion" => CompanionAction.Key, "music" => "action.musicPlayer", _ => null };
         var settings = kind is null || gear is null ? [] : action.Obj(kind) ?? [];
+        if (kind == "companion") settings = WithText(settings, "variableValue");
         if (isSandboxed || sandbox.IsOn)
         {
             sandbox.Log(SandboxEntryKind.NotSent, "Button tile", send?.Text ?? (gear is null ? null : Equipment?.Describe(gear, settings)) ?? "Not on Windows yet");
             return null;
         }
-        if (gear is not null && Equipment is not null) return (await Equipment.Send(gear, settings)).Failure;
+        if (gear is not null && Equipment is not null) return (await Equipment.Send(gear, settings, "Button")).Failure;
         if (send is null) return "This command isn’t on Windows yet.";
         return (await Send(send)).Failure switch
         {

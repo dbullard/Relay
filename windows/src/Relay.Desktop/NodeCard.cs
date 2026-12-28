@@ -86,6 +86,8 @@ public sealed class NodeCard : Panel
         NodeCategory.Destinations => Color.FromRgb(0x0A, 0x84, 0xFF), NodeCategory.Utility => Color.FromRgb(0xBF, 0x5A, 0xF2), _ => Color.FromRgb(0x98, 0x98, 0x9D),
     };
 
+    public static Border Preview(Relay.Desktop.Look ui) => new() { Child = ui.Text("PREVIEW", 9.5, 700, ui.Secondary), Padding = new(7, 3), CornerRadius = new(6), Background = ui.Fill, VerticalAlignment = VerticalAlignment.Center };
+
     public static string Badge(NodeCategory category) => category switch
     {
         NodeCategory.Triggers => "TRIGGER", NodeCategory.Actions => "ACTION", NodeCategory.Destinations => "DESTINATION", NodeCategory.Utility => "UTILITY",
@@ -113,7 +115,7 @@ public sealed class NodeCard : Panel
             VerticalAlignment = VerticalAlignment.Center,
         };
         var left = OnBlack.Row(9, OnBlack.Icon(NodeIcons.Node(Node.Kind.Icon), 17, new SolidColorBrush(accent)), name, badge);
-        if (Node.Kind.Preview) left.Children.Add(new Border { Child = OnBlack.Text("PREVIEW", 9.5, 700, OnBlack.Secondary), Padding = new(7, 3), CornerRadius = new(6), Background = OnBlack.Fill, VerticalAlignment = VerticalAlignment.Center });
+        if (Node.Kind.Preview) left.Children.Add(Preview(OnBlack));
         Control right = new Panel();
         var (act, word) = Node.Kind.Category switch
         {

@@ -228,6 +228,9 @@ public static class MadeOnWindows
         add(ModuleModel.CreatePcoRundown(), m => m.EditRundown((json, config) =>
         {
             (json["rundownNowMarkerSource"], json["rundownRowDensity"], json["rundownOverflowBehavior"], json["rundownMinimumScale"]) = ("pcoLive", "compact", "startAtCurrent", 0.4);
+            (json["rundownNowMarkerTimecodeMode"], json["rundownNowMarkerTimecodeOffsetSeconds"]) = ("fromServiceStart", 3600);
+            json["rundownNowMarkerTimecode"] = ModuleModel.TimecodeDefaults();
+            json.Obj("rundownNowMarkerTimecode")!["linkSourceDeviceID"] = "MAC-1";
             (json["rundownServiceTimeCellStyle"], json["rundownLeaderStyle"], json["rundownVisibleNoteCategories"]) = ("dots", "initials", "Audio");
             json["rundownLeaderPhotoSource"] = "localThenPlanningCenter";
             config.SetShown(RundownColumn.Leader, true);

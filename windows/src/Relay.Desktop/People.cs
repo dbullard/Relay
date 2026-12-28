@@ -11,21 +11,23 @@ namespace Relay.Desktop;
 public sealed class PeoplePhotos(AppSettings settings)
 {
     private static readonly string[] Types = [".png", ".jpg", ".jpeg", ".heic", ".heif"];
-    private readonly Dictionary<string, (DateTime Written, Bitmap? Photo)> loaded = [];
+    /// <summary>What another computer may ask for. It opens them itself.</summary>
+    private static readonly string[] Shareable = [".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp", ".bmp", ".tif", ".tiff"];
+    private readonly Dictionary<(string Path, int Width), (DateTime Written, Bitmap? Photo)> loaded = [];
     private Dictionary<string, string> files = [];
     private (string? Folder, DateTime Written) listed;
 
     /// <summary>Called when a photo that takes a while to open is ready, so tiles are drawn again with it.</summary>
     public Action Loaded { get; set; } = () => { };
 
-    private async void Open(string path, DateTime written)
+    private async void Open(string path, int width, DateTime written)
     {
-        if (await Task.Run(() => Pictures.Open(path, 512)) is not { } photo || !loaded.TryGetValue(path, out var known) || known.Written != written) return;
-        loaded[path] = (written, photo);
+        if (await Task.Run(() => Pictures.Open(path, Math.Max(width, 512))) is not { } photo || !loaded.TryGetValue((path, width), out var known) || known.Written != written) return;
+        loaded[(path, width)] = (written, photo);
         Loaded();
     }
 
-    public Bitmap? Find(string name, string? id = null)
+    public Bitmap? Find(string name, string? id = null, int width = 256)
     {
         string? folder = settings.PersonImagesFolder;
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
@@ -41,25 +43,48 @@ public sealed class PeoplePhotos(AppSettings settings)
             string? path = id?.Trim() is { Length: > 0 } key ? files.GetValueOrDefault(TeamGear.Normal(key)) : null;
             path ??= files.GetValueOrDefault(TeamGear.Normal(name));
             if (path is null) return null;
+            return Load(path, width);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>A photo from a file, made no wider than it's shown.</summary>
+    public Bitmap? Load(string? path, int width = 256)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             var changed = File.GetLastWriteTimeUtc(path);
-            if (loaded.TryGetValue(path, out var known) && known.Written == changed) return known.Photo;
+            if (loaded.TryGetValue((path, width), out var known) && known.Written == changed) return known.Photo;
             if (Pictures.IsHeic(path))
             {
-                loaded[path] = (changed, null);
-                Open(path, changed);
+                loaded[(path, width)] = (changed, null);
+                Open(path, width, changed);
                 return null;
             }
             Bitmap? photo = null;
             try
             {
                 using var stream = File.OpenRead(path);
-                photo = Bitmap.DecodeToWidth(stream, 256);
+                photo = Bitmap.DecodeToWidth(stream, width);
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
-            loaded[path] = (changed, photo);
+            loaded[(path, width)] = (changed, photo);
             return photo;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>
+    /// The file another computer asks for by name. Only a picture directly in the folder counts, so a name can't
+    /// reach anything else on this computer.
+    /// </summary>
+    public string? Named(string name)
+    {
+        if (settings.PersonImagesFolder is not { Length: > 0 } folder || name.Contains("..") || name.IndexOfAny(['/', '\\', ':']) >= 0 || name.Any(char.IsControl)
+            || !Shareable.Contains(Path.GetExtension(name).ToLowerInvariant())) return null;
+        string path = Path.Combine(folder, name);
+        return File.Exists(path) ? path : null;
     }
 
     /// <summary>A round photo, or the first letters of the name.</summary>

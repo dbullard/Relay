@@ -213,11 +213,11 @@ public sealed class ControlInputSettings : UserControl
     private readonly TextBlock midi = Ui.Text("", 13, 400, Ui.Secondary), osc = Ui.Text("", 13, 400, Ui.Secondary), midiCount = Ui.Text("", 13, 400, Ui.Secondary),
         oscCount = Ui.Text("", 13, 400, Ui.Secondary), devices = Ui.Wrapped("", 12);
 
-    public ControlInputSettings(Automations automations)
+    public ControlInputSettings(ModuleContext context)
     {
-        this.automations = automations;
+        automations = context.Automations;
         var body = Ui.Column(12,
-            Ui.Wrapped("Monitor incoming MIDI and OSC signals. Use receive nodes in Automation View to map messages to automations.", 12),
+            Ui.Wrapped("Monitor incoming MIDI and OSC signals, and send timecode over MIDI. Use receive nodes in Automation View to map messages to automations.", 12),
             Ui.Card("MIDI",
                 Ui.Setting("MIDI Input", Ui.Switch("MIDI Input", automations.ListensToMidi, on => { automations.SetMidiInput(on); Refresh(); })),
                 Ui.Setting("Status", midi), Ui.Setting("Messages", midiCount), devices,
@@ -226,7 +226,8 @@ public sealed class ControlInputSettings : UserControl
             Ui.Card("OSC",
                 Ui.Setting("Listen Port", Ui.Number("Listen Port", automations.OscPort, 1, 65535, v => { automations.SetOscPort((int)v); Refresh(); }, 72)),
                 Ui.Setting("Status", osc), Ui.Setting("This PC", Ui.Text(Address() ?? "No local IPv4 address found", 13, 400, Ui.Secondary)), Ui.Setting("Messages", oscCount),
-                Ui.Wrapped("Incoming OSC is available to OSC Receive trigger nodes. Relay listens only while an automation uses one. The first time, Windows may ask whether to let Relay use the network.", 11)));
+                Ui.Wrapped("Incoming OSC is available to OSC Receive trigger nodes. Relay listens only while an automation uses one. The first time, Windows may ask whether to let Relay use the network.", 11)),
+            new TimecodeOutSettings(context));
         Content = SettingsPanel.Frame("MIDI, OSC & Timecode", null, body);
         Refresh();
     }

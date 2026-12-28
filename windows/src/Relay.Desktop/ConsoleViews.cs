@@ -306,9 +306,8 @@ public sealed class KlangCueView : GearView
 
     private async void Cue(int mix)
     {
-        if (Blocked is { } reason) refusal = (reason, Gear.Network.Now());
-        else if (processor is { } p && await p.Cue(mix)) (Gear.CuedMixes[device!.Id], refusal) = (mix, null);
-        else refusal = ($"{device!.Name} isn’t connected.", Gear.Network.Now());
+        string? failure = Blocked ?? (await Gear.ChangeKlang(device!, processor!, KlangAction.Cue(device!.Id, mix), "Cue tile")).Failure;
+        refusal = failure is null ? null : (failure, Gear.Network.Now());
     }
 
     protected override Control Draw()

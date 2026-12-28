@@ -202,7 +202,7 @@ public sealed record ResolumeTarget(bool IsColumn, int? Layer, int? Clip, int? C
         : string.Create(CultureInfo.InvariantCulture, $"/api/v1/composition/layers/{Layer}/clips/{Clip}/connect");
 }
 
-/// <summary>A KLANG command as an automation node or a Button tile saves it. Only Engineer Cue is on Windows so far.</summary>
+/// <summary>A KLANG command as an automation node or a Button tile saves it.</summary>
 public sealed record KlangAction(string? DeviceId, string Kind, int Mix, string MixName)
 {
     public static readonly (string Value, string Name)[] Kinds =
@@ -216,9 +216,40 @@ public sealed record KlangAction(string? DeviceId, string Kind, int Mix, string 
         ["id"] = Json.NewId(), ["kind"] = kind, ["mix"] = 1, ["input"] = 1, ["muteMode"] = "on", ["levelDB"] = 0.0, ["nudgeDB"] = 1.0, ["snapshotNumber"] = 1, ["mixName"] = "", ["channelName"] = "",
     };
 
-    public static KlangAction From(JsonObject? s) => new(s?.Str("deviceId"), s?.Str("kind") ?? "mute", Math.Max(1, s?.Int("mix") ?? 1), s?.Str("mixName") ?? "");
+    public static readonly (string Value, string Name)[] MuteModes = [("on", "Mute"), ("off", "Unmute"), ("toggle", "Toggle")];
 
-    public bool IsOnWindows => Kind is "cue" or "cueOff";
+    public int Input { get; init; } = 1;
+    public string ChannelName { get; init; } = "";
+    public string MuteMode { get; init; } = "on";
+    public double LevelDb { get; init; }
+    /// <summary>Less than 0 lowers.</summary>
+    public double NudgeDb { get; init; } = 1;
+    /// <summary>Counted from 1.</summary>
+    public int Snapshot { get; init; } = 1;
+
+    public static KlangAction From(JsonObject? s) => new(s?.Str("deviceId"), s?.Str("kind") ?? "mute", Math.Max(1, s?.Int("mix") ?? 1), s?.Str("mixName") ?? "")
+    {
+        Input = s?.Int("input") ?? 1, ChannelName = s?.Str("channelName") ?? "", MuteMode = s?.Str("muteMode") ?? "on",
+        LevelDb = s?.Num("levelDB") ?? 0, NudgeDb = s?.Num("nudgeDB") ?? 1, Snapshot = s?.Int("snapshotNumber") ?? 1,
+    };
+
+    /// <summary>What a KLANG Cue tile asks for. 0 is off.</summary>
+    public static KlangAction Cue(string deviceId, int mix) => new(deviceId, mix == 0 ? "cueOff" : "cue", Math.Max(1, mix), "");
+
+    public bool NeedsInput => Kind is "mute" or "setLevel" or "nudgeLevel";
+    public bool ChangesMix => NeedsInput || Kind is "setMixLevel" or "nudgeMix";
+    public bool NeedsMix => ChangesMix || Kind == "cue";
+
+    /// <summary>Which of <see cref="KlangControl.Permissions"/> it needs.</summary>
+    public string Permission => Kind switch { "cue" or "cueOff" => "allowsCue", "mute" => "allowsMutes", "recallSnapshot" or "nextSnapshot" or "previousSnapshot" => "allowsSnapshots", _ => "allowsLevels" };
+
+    /// <summary>What Sandbox Mode says: "Mute, mix 1, input 3".</summary>
+    public string Text => string.Join(", ", new[]
+    {
+        Kind == "mute" ? MuteModes.FirstOrDefault(m => m.Value == MuteMode).Name ?? "Mute" : Title, NeedsMix ? $"mix {Mix}" : null, NeedsInput ? $"input {Input}" : null,
+        Kind switch { "setLevel" or "setMixLevel" => $"{LevelDb:0.###} dB", "nudgeLevel" or "nudgeMix" => $"by {NudgeDb:0.###} dB", "recallSnapshot" => $"{Snapshot}", _ => null },
+    }.OfType<string>());
+
     public string Title => Kinds.FirstOrDefault(k => k.Value == Kind).Name ?? Kind;
-    public string Summary => Kind is "cue" or "mute" or "setLevel" or "nudgeLevel" or "setMixLevel" or "nudgeMix" ? $"{Title} · {(MixName.Length > 0 ? MixName : $"Mix {Mix}")}" : Title;
+    public string Summary => NeedsMix ? $"{Title} · {(MixName.Length > 0 ? MixName : $"Mix {Mix}")}" : Title;
 }

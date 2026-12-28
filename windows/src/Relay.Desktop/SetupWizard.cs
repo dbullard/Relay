@@ -26,6 +26,7 @@ public sealed class SetupWizard : UserControl
     private const double PreviewWidth = 300, PreviewHeight = 230;
 
     private readonly Gear gear;
+    private readonly IMidiPorts midi;
     private readonly PlanningCenter planning;
     private readonly Online online;
     private readonly Actions actions;
@@ -45,9 +46,9 @@ public sealed class SetupWizard : UserControl
 
     public SetupStep Step { get; private set; }
 
-    public SetupWizard(Gear gear, PlanningCenter planning, Online online, Actions actions)
+    public SetupWizard(Gear gear, IMidiPorts midi, PlanningCenter planning, Online online, Actions actions)
     {
-        (this.gear, this.planning, this.online, this.actions, Width, Height, Focusable) = (gear, planning, online, actions, 860, 620, true);
+        (this.gear, this.midi, this.planning, this.online, this.actions, Width, Height, Focusable) = (gear, midi, planning, online, actions, 860, 620, true);
         AutomationProperties.SetName(this, "Setup");
         heading.Margin = new(24, 26, 24, 18);
         var side = new Border { Width = 200, Padding = new(12, 20, 12, 16), Background = Ui.White(0.04), Child = rail };
@@ -360,7 +361,7 @@ public sealed class SetupWizard : UserControl
 
     private static string GearIcon(string kind) => SetupColors.IsWireless(kind) ? Icons.Wireless : kind == DeviceProfile.Klang ? Icons.Headphones : Icons.Sliders;
 
-    private void AddByAddress() => Open("Devices", new DeviceSettingsPage(gear, CloseOpen));
+    private void AddByAddress() => Open("Devices", new DeviceSettingsPage(gear, midi, CloseOpen));
 
     private StackPanel Nothing()
     {

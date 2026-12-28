@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 using Relay.Desktop;
 using Xunit;
@@ -308,5 +310,107 @@ public sealed partial class WindowTests
         await Until(() => ShowsPart("Connected"));
         Snapshot("settings-devices");
         Assert.Equal("AD4Q", Assert.Single(Saved.Devices).Model?.Id);
+    }
+
+    [AvaloniaFact]
+    public async Task An_automation_keeps_the_battery_level_in_a_name_and_passes_on_a_mics_new_one()
+    {
+        window.New(1920, 1080);
+        var rack = AddRack();
+        gear.AddX32();
+        var desk = AddDevice(DeviceProfile.Console, "FOH", "10.0.0.30", "Behringer_X32");
+        desk.Json["consoleChannelAssignments"] = new JsonObject { ["Vocals — John Smith"] = 1, ["Host — Amy Jones"] = 2 };
+        desk.Json["digicoInputChannels"] = new JsonArray(new JsonObject { ["channel"] = 1, ["name"] = "Old" });
+        BatteryMapping Pair(int channel, string name) => new(Relay.Core.Json.NewId(), channel, rack.Id, channel, name);
+        desk.SetBatteryNames(new() { IsEnabled = true, LinksByName = false, Mappings = [Pair(1, "Wes"), Pair(2, "Host")] });
+        Saved.Put("devices", desk);
+        Session.SetLive(true);
+        bool Sent(string name) => gear.Heard.Any(h => h.Contains("/config/name", StringComparison.Ordinal) && h.Contains(name, StringComparison.Ordinal));
+        for (int i = 0; i < 100 && !(Sent("Wes 82%") && Sent("Host 12%")); i++)
+        {
+            Settle();
+            await Task.Delay(100);
+        }
+        var names = new JsonObject { ["deviceId"] = desk.Id, ["people"] = new JsonArray("Vocals — John Smith", "Host — Amy Jones") };
+        Assert.Null((await window.Modules.GearAutomation.Send(ConsoleNode.Key, names)).Failure);
+        var bases = Saved.Device(desk.Id)!.BatteryNames()!.Mappings.Select(m => m.BaseName).ToList();
+        Assert.All(bases.Zip(["82%", "12%"]), b => Assert.True(Sent($"{b.First} {b.Second}"), $"{b.First} {b.Second}"));
+        Assert.True(bases[0].Contains("John", StringComparison.OrdinalIgnoreCase) && bases[1].Contains("Amy", StringComparison.OrdinalIgnoreCase), string.Join(", ", bases));
+        // What the console shows without the level.
+        Assert.Equal(bases[0], window.Modules.Automations!.Runtime.Sources.ConsoleName(Saved.Device(desk.Id)!, 1));
+
+        // A receiver that takes a new name for a mic pairs it with the input of that name at once.
+        window.Modules.Batteries.Names.Edit(desk.Id, s => s with { LinksByName = true, Mappings = [] });
+        var mic = WirelessSend.CreateShure();
+        (mic["deviceId"], mic["channelIndex"], mic["channelName"]) = (rack.Id, 3, bases[0]);
+        Assert.Null((await window.Modules.GearAutomation.Send(WirelessSend.Shure, mic)).Failure);
+        Assert.Contains(gear.Heard, h => h.Contains($"SET 3 CHAN_NAME {{{bases[0]}}}", StringComparison.Ordinal));
+        for (int i = 0; i < 100 && Saved.Device(desk.Id)!.BatteryNames()!.Mappings.All(m => m.ShureChannel != 3); i++)
+        {
+            Settle();
+            await Task.Delay(100);
+        }
+        Assert.Equal(1, Saved.Device(desk.Id)!.BatteryNames()!.Mappings.First(m => m.ShureChannel == 3).Input);
+    }
+
+    [AvaloniaFact]
+    public async Task Battery_levels_go_into_channel_names_live_and_come_out_again()
+    {
+        window.New(1920, 1080);
+        AddRack();
+        gear.AddX32();
+        var desk = AddDevice(DeviceProfile.Console, "FOH", "10.0.0.30", "Behringer_X32");
+        // A pair that Match by Name can't find: the console calls it something else.
+        desk.SetBatteryNames(new() { LinksByName = false });
+        Saved.Put("devices", desk);
+        window.OpenSettings("External Devices");
+        await Until(() => Shows("FOH"));
+        Click(WithText("FOH"));
+        Snapshot("battery-names-first");
+        Assert.True(Shows("Battery in Channel Names") && Shows("No mics linked yet"));
+        ScrolledTo(Find<Button>("Add Mic"));
+        await Until(() => window.Modules.Batteries.Names.ConsoleNames(Saved.Device(desk.Id)!).Count == 4 && window.Modules.Batteries.Mics().Any(m => m.Name == "Pastor"));
+        Click(Find<Button>("Match by Name"));
+        Snapshot("battery-names-matched");
+        var linked = Saved.Device(desk.Id)!.BatteryNames()!;
+        Assert.NotEmpty(linked.Mappings);
+        Click(ScrolledTo(Find<ToggleButton>("Show Shure battery levels in channel names")));
+        Assert.True(Shows("Waiting for Live mode: renaming starts when you go Live"));
+        var first = linked.Mappings[0];
+        Click(ScrolledTo(window.GetVisualDescendants().OfType<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith($"Input {first.Input}, ", StringComparison.Ordinal) == true)));
+        Settle();
+        Snapshot("battery-names-editor");
+        Press(Avalonia.Input.Key.Escape);
+        // Closing the editor draws the card again.
+        ScrolledTo(Find<Button>("Options"));
+        Click(Find<Button>("Options"));
+        Snapshot("battery-names-options");
+        Click(WithText("Cancel"));
+        Click(WithText("Done"));
+
+        bool Sent(string name) => gear.Heard.Any(h => h.Contains("/config/name", StringComparison.Ordinal) && h.Contains(name, StringComparison.Ordinal));
+        Assert.False(Sent("%"));
+        // Relay looks every two seconds, and that takes longer when all tests run at once.
+        async Task Look(Func<bool> done)
+        {
+            for (int i = 0; i < 100 && !done(); i++)
+            {
+                Settle();
+                await Task.Delay(100);
+            }
+            Assert.True(done());
+        }
+        AutomationSandbox.Shared.SetOn(true);
+        Session.SetLive(true);
+        await Task.Delay(2500);
+        Settle();
+        Assert.False(Sent("%"));
+        AutomationSandbox.Shared.SetOn(false);
+        await Look(() => Sent("82%"));
+        await Until(() => Saved.Device(desk.Id)!.BatteryNames()!.Mappings.Any(m => m.LastSent is not null));
+        gear.Heard.Clear();
+        Session.SetLive(false);
+        await Look(() => Sent(first.BaseName));
+        await Until(() => Saved.Device(desk.Id)!.BatteryNames()!.Mappings.All(m => m.LastSent is null));
     }
 }

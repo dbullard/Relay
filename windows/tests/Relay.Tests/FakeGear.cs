@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 
 namespace Relay.Tests;
@@ -13,7 +15,7 @@ namespace Relay.Tests;
 /// <summary>Pretend gear on a pretend network. An address nobody added refuses to connect, as a real one would.</summary>
 public sealed class FakeGear : HttpMessageHandler
 {
-    /// <summary>Answers by address and path, such as "10.0.0.5:8080/api/v1/composition". A number is an error status.</summary>
+    /// <summary>Answers by address and path, such as "10.0.0.5:8080/api/v1/composition". A number is an error status, and a task holds the answer back.</summary>
     public ConcurrentDictionary<string, object> Web { get; } = [];
 
     /// <summary>Answers to the lines ProPresenter takes over TCP, by address and path.</summary>
@@ -26,6 +28,9 @@ public sealed class FakeGear : HttpMessageHandler
     public ConcurrentDictionary<string, Func<byte[], IEnumerable<byte[]>>> Tcp { get; } = [];
     public ConcurrentDictionary<string, Func<byte[], IEnumerable<byte[]>>> Udp { get; } = [];
     public ConcurrentDictionary<string, string> Pinned { get; } = [];
+
+    /// <summary>The ID of the Hue bridge at each address.</summary>
+    public ConcurrentDictionary<string, string> Bridges { get; } = [];
 
     /// <summary>Everything sent over those, as text.</summary>
     public ConcurrentQueue<string> Heard { get; } = [];
@@ -59,12 +64,20 @@ public sealed class FakeGear : HttpMessageHandler
             try { await Task.Delay(5, stop); }
             catch (OperationCanceledException) { }
         },
+        AskHue = async (method, host, path, key, body, bridge, stop) =>
+        {
+            if (Bridges.GetValueOrDefault(host) is { } id && HueWeb.Refuse(id, bridge) is { } refusal) throw new GearException(refusal, true);
+            var (status, answer) = await Network!.AskWeb(method, new($"https://{host}{path}"), TimeSpan.FromSeconds(5), stop, body, h => h.Add("hue-application-key", key));
+            return (status, answer, Bridges.GetValueOrDefault(host));
+        },
         OpenSocket = (url, _) => Sockets.TryGetValue(url.Authority, out var socket) ? Task.FromResult<IGearSocket>(socket) : throw new GearException("Nothing is listening at that address."),
         OpenUdp = (endpoint, port, _) => Udp.TryGetValue($"{endpoint}", out var answer) ? Task.FromResult<IGearDatagrams>(new FakeDatagrams(this, endpoint, answer, port == 0 ? 50000 : port))
             : Task.FromResult<IGearDatagrams>(new FakeDatagrams(this, endpoint, _ => [], port == 0 ? 50000 : port)),
         OwnAddress = _ => IPAddress.Parse("10.0.0.2"),
         GetPinned = (endpoint, path, _, trusted, _) => Task.FromResult<(JsonNode?, string?)>(!Pinned.TryGetValue($"{endpoint}{path}", out string? answer)
             ? throw new GearException("Nothing is listening at that address.") : trusted is null ? (null, "AA:BB") : (JsonNode.Parse(answer), null)),
+        OpenTls = (endpoint, trusted, _) => !Tcp.TryGetValue($"{endpoint}", out var talk) ? throw new GearException("Nothing is listening at that address.")
+            : trusted is { Length: > 0 } and not "AABB" ? throw new GearException("Its certificate isn't the one Relay trusted before.") : Task.FromResult<(Stream, string)>((new TalkingStream(talk, Heard), "AABB")),
         OpenTcp = (endpoint, _) => Tcp.TryGetValue($"{endpoint}", out var talk) ? Task.FromResult<Stream>(new TalkingStream(talk, Heard)) : Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
             ? Task.FromResult<Stream>(new LineStream(path => Lines.GetValueOrDefault($"{endpoint}/{path}")))
             : throw new SocketException((int)SocketError.ConnectionRefused),
@@ -72,6 +85,9 @@ public sealed class FakeGear : HttpMessageHandler
         Browse = types => new FakeBrowser([.. Services.Where(s => types.Contains(s.Type))]),
         OpenPort = choice => TakenPorts.Contains(choice.Port) ? throw new GearException("taken") : new FakePort(this, choice.Port == 0 ? 50001 : choice.Port),
     };
+
+    /// <summary>The bodies sent, in the order of the requests that had one.</summary>
+    public ConcurrentQueue<(string Url, string Body)> Told { get; } = [];
 
     private sealed record FakeBrowser(IReadOnlyList<FoundService> Found) : IServiceBrowser
     {
@@ -111,19 +127,24 @@ public sealed class FakeGear : HttpMessageHandler
         return incoming;
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
         string url = request.RequestUri!.Authority + request.RequestUri.PathAndQuery;
-        Asked.Enqueue((request.Method.Method, url, request.Headers.TryGetValues("X-ProPresenter-Password", out var p) ? p.First() : null));
+        Asked.Enqueue((request.Method.Method, url, request.Headers.TryGetValues("X-ProPresenter-Password", out var p) || request.Headers.TryGetValues("hue-application-key", out p) || request.Headers.TryGetValues("Govee-API-Key", out p) ? p.First() : null));
+        if (request.Content is { } content) Told.Enqueue((url, await content.ReadAsStringAsync(stop)));
         if (Web.TryGetValue(url, out object? answer))
-            return Task.FromResult(answer switch
+        {
+            if (answer is Task<object> later) answer = await later.WaitAsync(stop);
+            if (answer is Func<string, object> asked) answer = asked(Told.Last(t => t.Url == url).Body);
+            return answer switch
             {
                 int status => new HttpResponseMessage((HttpStatusCode)status) { Content = new ByteArrayContent([]) },
                 byte[] data => new HttpResponseMessage { Content = new ByteArrayContent(data) },
                 _ => new HttpResponseMessage { Content = new StringContent(answer.ToString()!, Encoding.UTF8, "application/json") },
-            });
+            };
+        }
         if (Web.Keys.Any(k => k.StartsWith(request.RequestUri.Authority + "/", StringComparison.Ordinal)))
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteArrayContent([]) });
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteArrayContent([]) };
         throw new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused));
     }
 
@@ -219,6 +240,7 @@ public sealed class FakeGear : HttpMessageHandler
                 }
                 return [Osc("/meters/1", blob)];
             }
+            if (!address.StartsWith("/ch/", StringComparison.Ordinal)) return [];
             int channel = int.Parse(address.AsSpan(4, 2));
             return address[7..] switch
             {
@@ -228,17 +250,15 @@ public sealed class FakeGear : HttpMessageHandler
         };
     }
 
-    /// <summary>A KLANG processor with four mixes, two of them named.</summary>
-    public void AddKlang(string host = "10.0.0.40")
+    /// <summary>
+    /// A KLANG processor with four mixes, two of them named, and ten inputs. It keeps what it's told to change, as a real one
+    /// does, and answers nothing to it: only following a mix gives its settings.
+    /// </summary>
+    public FakeKlang AddKlang(string host = "10.0.0.40")
     {
-        static byte[] Osc(string address, params object?[] values) => new Relay.Core.Automation.OscMessage(address, values).ToBytes();
-        Udp[$"{host}:9110"] = data => Encoding.ASCII.GetString(data).Split('\0')[0] switch
-        {
-            "/KLANGfabrik/control/ConnectRequest" => [.. Enumerable.Range(1, 4).Select(mix =>
-                Osc("/KLANGapp/control/UserInfo", mix switch { 1 => "Drums", 2 => "Bass", _ => "" }, "", mix, "", "", "", "", "6.2.0", "vokal", "", "", "FOH KLANG", 32, 4))],
-            "/KLANGfabrik/control/SwitchUser" => [Osc("/KLANGfabrik/user/OutputMeters", 8, 0x0A14_1E28, 0x5050_2832)],
-            _ => [],
-        };
+        var klang = new FakeKlang();
+        Udp[$"{host}:9110"] = klang.Answer;
+        return klang;
     }
 
     // Resolume
@@ -293,4 +313,66 @@ public sealed class FakeSocket : IGearSocket
 
     public async Task<string?> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
     public void Dispose() { }
+}
+
+public sealed class FakeKlang
+{
+    private static readonly string[] names = ["KICK", "SNARE", "HAT", "BASS", "Vox", "Keys", "Gtr", "Click", "Talkback", ""];
+
+    /// <summary>By mix, then input.</summary>
+    public ConcurrentDictionary<(int Mix, int Input), (double Gain, bool Muted)> Inputs { get; } = [];
+    public ConcurrentDictionary<int, double> Outputs { get; } = [];
+    public ConcurrentQueue<OscMessage> Told { get; } = [];
+    public bool Ignores { get; set; }
+
+    public FakeKlang()
+    {
+        for (int mix = 1; mix <= 4; mix++)
+        {
+            Outputs[mix] = -3;
+            for (int input = 1; input <= 10; input++) Inputs[(mix, input)] = (-input, input == 8);
+        }
+    }
+
+    public static byte[] Osc(string address, params object?[] values) => new OscMessage(address, values).ToBytes();
+
+    public IEnumerable<byte[]> Answer(byte[] data)
+    {
+        var message = OscMessage.Parse(data).Single();
+        var a = message.Arguments;
+        switch (message.Address)
+        {
+            case "/KLANGfabrik/control/ConnectRequest":
+                return [.. Enumerable.Range(1, 4).Select(mix => Osc("/KLANGapp/control/UserInfo", mix switch { 1 => "Drums", 2 => "Bass", _ => "" }, "", mix, "", "", "", "", "KLANG:vokal+", "6.2.0", "", "", "FOH KLANG", 32, 4))];
+            case "/KLANGfabrik/control/SwitchUser":
+                int followed = (int)a[0]!;
+                return [Osc("/KLANGfabrik/user/OutputMeters", 8, 0x0A14_1E28, 0x5050_2832), State(followed, 1, 8), State(followed, 9, 10), Packed("<BinauralMonitorSettings><RemoteSettings/></BinauralMonitorSettings>")];
+            case "/KLANGfabrik/user/DeviceWantsRelayedMessages": return [];
+        }
+        Told.Enqueue(message);
+        if (Ignores) return [];
+        switch (message.Address.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            case ["Kf", "ui", var mix, "ch", var input, var what]:
+                var key = (int.Parse(mix), int.Parse(input));
+                Inputs[key] = what == "mute" ? (Inputs[key].Gain, (bool)a[0]!) : ((float)a[0]!, Inputs[key].Muted);
+                break;
+            case ["Kf", "ui", var mix, "gaindB"]: Outputs[int.Parse(mix)] = (float)a[0]!; break;
+        }
+        return [];
+    }
+
+    private byte[] State(int mix, int from, int to) => Packed(string.Create(CultureInfo.InvariantCulture, $"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <BinauralMonitorSettings>{(from == 1 ? $"<User Name=\"{(mix == 3 ? "Keys & Tracks".Replace("&", "&amp;") : "")}\" OutputLeveldB=\"{Outputs[mix].ToString(CultureInfo.InvariantCulture)}\"/>" : "")}
+        <ChannelSettingsList TotalChannels="10" LastSeg="{(to == 10 ? 1 : 0)}">{string.Concat(Enumerable.Range(from, to - from + 1).Select(n =>
+            $"<ChannelSettings InputChannel=\"{n}\" Name=\"{names[n - 1]}\" Color=\"FF{(n * 0x18F0A3 & 0xFFFFFF):X6}\" Visible=\"{(n == 9 ? 0 : 1)}\" ChannelGaindB=\"{Inputs[(mix, n)].Gain.ToString(CultureInfo.InvariantCulture)}\" Mute=\"{(Inputs[(mix, n)].Muted ? 1 : 0)}\" Solo=\"0\"/>"))}</ChannelSettingsList></BinauralMonitorSettings>
+        """));
+
+    private static byte[] Packed(string xml)
+    {
+        using var packed = new MemoryStream();
+        using (var zlib = new ZLibStream(packed, CompressionLevel.Optimal, true)) zlib.Write(Osc("/KLANGapp/user/UserInfo", xml));
+        return packed.ToArray();
+    }
 }

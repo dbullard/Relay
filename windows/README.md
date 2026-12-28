@@ -17,35 +17,37 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Rosters, with import from Excel, CSV and tab-separated text, and the Picker and Roster Team Assignments modules that read them.
 - PCO Team Assignments, with each person's status, times, photo and gear, and an editor for giving gear to positions and people.
 - Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers, alerts and a history of the last 12 hours that exports to CSV. Alerts show in Relay's window with a sound, not as Windows notifications.
-- Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
+- Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. KLANG's own channel levels and mutes are under Settings › External Devices, where you also choose what Relay may change on each processor. Nothing here has been checked on a real console, processor or receiver yet.
 - Scan Network under Settings › External Devices finds Shure, Sennheiser, KLANG and most consoles, and Settings › ProPresenter lists the ones it finds. DiGiCo iPad Sharing lets a DiGiCo iPad and Relay use one console together. All of this has only met stand-ins so far, not a real network.
 - SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
-- Timecode from MIDI or from sound (SMPTE LTC), and DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports.
+- Timecode from MIDI, from sound (SMPTE LTC) or from a linked computer. Relay can share its timecode with linked computers and send it out as MIDI timecode, and PCO Rundown can follow it.
+- DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on a Mac can be reached over network MIDI. One on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports. Neither network MIDI nor sending timecode has been checked with a real Mac or DAW yet.
 - Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
 - NDI Feed, two at a time, once NDI's own [runtime](http://ndi.link/NDIRedistV6) is on the PC. Its license doesn't let Relay include it. Not checked with a real source yet.
 - Live Transcription, in English or one of 27 other languages, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs and Word files (.docx).
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
-- Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI, Button tiles, wireless, a sound level, timecode, a DAW, a music player and ProPresenter; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable, control Relay, or send to ProPresenter, Resolume, a KLANG cue or a music player.
-- Sharing tabs with other computers, Mac or Windows. Link them under Settings › Linked Computers, share a tab from its right-click menu, and open others' tabs with Other Computers in the toolbar. You can edit a tab together, view it, or copy it.
-- One dashboard open on several linked computers: only one of them runs its automations, as between Macs. The toolbar says which one, and Run Automations Here moves them. Hold Automations works from each of them.
+- Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI, Button tiles, wireless, a sound level, timecode, a DAW, a music player and ProPresenter; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable, control Relay, or send to ProPresenter, Resolume or a music player.
+- Automations that change gear: console scenes, mutes, levels, pans, channel names and snapshots, Send to All Consoles, names on Shure and Sennheiser receivers, Vista, Smart Lights, Bitfocus Companion, and KLANG cues, mutes, levels and snapshots. KLANG changes are off until you allow them for a processor on this PC. All of this has only been tested against stand-ins, so try it on your own gear before a service.
+- Variables and Shared Values: Relay's live values in tiles and automations, variables that follow an OSC address or another value, and the Value trigger, which starts an automation when one changes or crosses a number. The Variables window also lists what linked computers share, and a tab from another computer shows that computer's values.
+- Sharing tabs with other computers, Mac or Windows. Link them under Settings › Linked Computers, share a tab from its right-click menu, and open others' tabs with Other Computers in the toolbar. You can edit a tab together, view it, or copy it. Linked computers also share variables, timecode, battery names and photos from the person photos folder.
+- Shure battery levels in a console's channel names, like “Wes 80%”, set up under Settings › External Devices and the same on every linked computer. It renames channels in Live Mode only, waits while Sandbox Mode or Hold is on, and puts the names back afterwards. Not checked on a real console yet.
+- One dashboard open on several linked computers: only one of them runs its automations, as between Macs. The toolbar says which one, and Run Automations Here moves them. Hold Automations works from each of them. Relay warns when their copies have different automations.
 - The Button module, Hold Automations, and Sandbox Mode with its log. As on the Mac, automations don't send while Live Mode is off unless Settings › General says so.
 
 ## What isn't here yet
 
-- Shared Values.
-- KLANG's own channel levels and mutes.
 - Modules from a newer Relay for Mac show as a placeholder. Their settings, and everything else this app doesn't know, stay in the file unchanged.
 - The Mac's choice of speech engine. It's kept in the file for the Mac.
-- Automation nodes that change consoles, wireless names, lights or Companion, KLANG's mutes, levels and snapshots, and the Value trigger. They show on the board and stay in the file, but don't run here. If this computer is the one that runs the automations, nobody sends those; the toolbar warns when a linked computer has the dashboard open too.
+- The LAN Notification action. It shows on the board and stays in the file, but doesn't run here. If this computer is the one that runs the automations, nobody sends it; the toolbar warns when a linked computer has the dashboard open too.
+- Companion's alerts in the toolbar, and in console snapshots, changing the name of a single one or adding the song's key.
 - Sound from NDI, and choosing which network it uses. The Mac's settings for these are kept in the file, but don't change anything there yet either.
 - Playlists for the music apps on this PC, which Windows gives no way to list or start. The Spotify account player has them.
-- Following another computer's timecode, sharing or sending timecode, and MIDI over the network.
-- Following timecode in PCO Rundown.
+- Letting other computers connect to this PC's network MIDI. The PC connects to them.
+- Reading channel names from a dLive or Avantis that asks for an encrypted connection, or from a Yamaha console, to match them with mics. They can be typed.
 - Word's older .doc files in Document. The picture a Mac saved of one still shows. HEIC photos need HEVC Video Extensions from the Microsoft Store.
-- Between linked computers: variables, timecode, battery names, a warning when two copies of a dashboard have different automations, and photos from a person photos folder.
 - Different letter spacing within one Text module. All of it gets the most common one, and the file keeps the rest.
-- Variables inside a Text module.
+- The Insert Variable button in a Text module. Copy a variable from the Variables window and paste it in the text instead.
 
 ## Build
 
@@ -74,7 +76,8 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - `AutomationRunner` decides whether this computer or a linked one sends, and tells the runtime through `RunnerHold`. It is a port of the Mac's `AutomationRunnerClaim.swift`, and both have to reach the same answer: change them together. Without linked computers this one always sends.
 - A new trigger that only this computer gets has to be added to `HeardTrigger`, so it's passed on while another computer sends.
 - A board kept on a tab runs on the computer the tab was shared from.
-- OSC ports and MIDI inputs are open only while a node on the board uses them.
+- OSC ports and MIDI inputs are open only while a node on the board uses them. A variable that follows an OSC address opens the main OSC port too.
+- KLANG changes go through `KlangControl`, which only lets out what was allowed for that processor on this PC, and logs each one.
 - A MIDI destination is saved as a number that differs between computers. One picked on a Mac shows as "Not on this computer" until another is picked. "Default" works on both.
 - A shortcut's Command key is Ctrl here, and Option is Alt. The Mac's Control key also becomes Ctrl.
 
@@ -84,7 +87,7 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - Windows, menus and the sidebar take their colors from `Ui`, which follows light and dark. Tiles and the automation board are always on black, so they use `OnBlack`. Don't keep a `Ui` brush in a static field: it would stay in the look it was made in.
 - Text keeps its fonts and colors the way macOS archives them. `RichText` and `AppleArchive` read and write that, and are checked against `RelayTests/Fixtures/rich-text-from-mac.json`, which a Mac wrote.
 - Edits are made directly to the file's JSON, so unknown fields survive. Don't replace that with typed models.
-- Some Mac types can't be read with a field missing. Write every field of those, and add the new setting to `MadeOnWindows` in the tests, then run them with `RELAY_UPDATE_FIXTURES=1`. The Mac tests open the resulting `RelayTests/Fixtures/made-on-windows.relay`.
+- Some Mac types can't be read with a field missing. Write every field of those, and add the new setting to `MadeOnWindows` in the tests, or for an automation node to `AutomationFixtureTests`, then run them with `RELAY_UPDATE_FIXTURES=1`. The Mac tests open the resulting `RelayTests/Fixtures/made-on-windows.relay` and `automation-made-on-windows.relay`.
 - `Relay.Core/Gear` reaches other systems, always through `GearNetwork` so tests can stand in for it. Saved connections keep the Mac's fields. Tiles that read the same thing hold one connection (`Shared`), and a `GearView` draws again only when what it shows changes.
 - Loading a plan isn't an edit: `StorePlan` leaves undo and the unsaved mark alone. `PcoSnapshot` writes a plan field for field as the Mac does, and `RundownColumns` and `PcoLiveReadout` are checked with the Mac tests' numbers.
 - The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` or `app.relay.spotify:` address. That copy hands it to the open one and closes. Google only returns to desktop apps through an address on the PC itself, so for YouTube, Relay listens on `127.0.0.1` until the sign-in ends.

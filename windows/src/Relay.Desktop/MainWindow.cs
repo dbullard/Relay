@@ -38,6 +38,7 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly List<Command> commands;
     private WindowState stateBeforeLive;
     private readonly HashSet<Key> heldKeys = [];
+    private readonly IMidiPorts midi;
     private bool addMenuOpen, closing, busy, fitPending;
 
     public DashboardSession Session { get; } = new();
@@ -51,10 +52,12 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         Modules.Online ??= new Online(Modules.Gear.Connections);
-        var midi = Modules.Midi ?? new WindowsMidiPorts();
+        midi = Modules.NetworkMidi = new(Modules.Midi ?? new WindowsMidiPorts(), new(Modules.LinkStore.DeviceName, Modules.FindNetworkMidi), settings);
         var output = Modules.Output ?? new AutomationOutput(midi);
-        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear);
+        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear, values: new(Modules.ValuesPath));
         Modules.Automations.HearWords(Modules.Transcripts);
+        Modules.Values = new LiveValues(Modules, Session, Modules.Automations.Runtime.Sources.Values);
+        Modules.OpenVariables = OpenVariables;
         Modules.GearAutomation = new GearAutomation(Modules);
         Modules.SendMidi = output.SendMidi;
         Modules.Gear.ShowAlerts = ShowAlerts;
@@ -67,10 +70,20 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.SaveText = SaveText;
         Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        var values = Modules.Values.Store;
+        Modules.Link.Variables.Here = () => values.Values.Select(v => v.ForOthers());
+        Modules.Link.Variables.Changed += values.LinkedChanged;
+        values.Linked = name => Modules.Link.Variables.Find(name) is { } there ? Relay.Core.SharedValues.SharedValue.From(there) : null;
+        values.AllLinked = () => Modules.Link.Variables.Entries.Select(Relay.Core.SharedValues.SharedValue.From);
+        Modules.TimecodeShare = new(settings, Modules.Timecodes, Modules.Link, Modules.Gear.Network.Clock, Modules.ShareOn);
+        Modules.TimecodeOut = new(settings, Modules.Timecodes, output.SendMidi, Modules.Gear.Network.Clock);
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
-        Modules.SharedPicture = files.Copy;
+        (Modules.SharedPicture, Modules.SharedFiles, Modules.Link.PersonPhoto) = (files.Copy, files, Modules.People.Named);
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
         Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
+        Modules.Batteries = new(Modules.Gear, Session, Modules.Automations.Runtime, () => Modules.Link.DeviceId, (title, message) => Say(title, message, 6));
+        Modules.Link.Batteries = Modules.Batteries.Names;
+        Modules.Batteries.Names.Start();
         Modules.Automations.Buttons.PressElsewhere = Modules.Runner.PressOnHost;
         painter = new SharedTabPainter(Session, Modules);
         sharing.Sharing.Draw = painter.Draw;
@@ -204,6 +217,7 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Canvas Size…", Icons.Grid, CanvasSize, null, Edit_),
             new("Tab Settings…", Icons.Gear, () => OpenTabSettings(false), null, Edit_),
             new("Rosters…", Icons.Table, OpenRosters, Key_(Key.R, alt), Editing),
+            new("Variables…", NodeIcons.Hash, () => OpenVariables(null), Key_(Key.V, alt | shift), Open),
             new("New Tab", Icons.NewTab, Session.AddTab, Key_(Key.T), Editing, InMenu: false),
             new("Rename Tab…", Icons.Pencil, () => RenameTab(Session.TabIndex), null, Edit_, InMenu: false),
             new("Select Previous Tab", Icons.Undo, () => Session.MoveTab(-1), Key_(Key.OemOpenBrackets), Open, InMenu: false),
@@ -497,6 +511,13 @@ public sealed class MainWindow : Window, IAutomationHost
         }), () => { });
     }
 
+    /// <summary>Opens the Variables window, which gives what's clicked to <paramref name="pick"/> when something asked for it.</summary>
+    private void OpenVariables(Action<Relay.Core.SharedValues.SharedValue>? pick) => modal.Show(new VariablesPanel(Modules, pick is null ? null : value =>
+    {
+        modal.Close();
+        pick(value);
+    }, modal.Close), () => { });
+
     /// <summary>Opens the gear of a PCO Team Assignments tile.</summary>
     private void OpenGear(ModuleModel module)
     {
@@ -528,16 +549,18 @@ public sealed class MainWindow : Window, IAutomationHost
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
+        new("Companion", SettingsPage.Connections, Icons.Grid, ["bitfocus", "companion", "stream deck", "buttons", "variables"], () => new CompanionSettingsPage(Modules.Gear, Modules.Values)),
+        new("Smart Lights", SettingsPage.Connections, NodeIcons.Bulb, ["hue", "philips", "govee", "bridge", "bulb", "lamp", "scene", "api key"], () => new SmartLightSettingsPage(Modules.Gear, uri => Modules.Online.OpenBrowser(uri))),
         new("Music", SettingsPage.Connections, Icons.Music,
             ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
-            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
+            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear, midi, Modules.Batteries)),
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
             () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
-        new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
+        new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor", "timecode", "mtc", "ltc", "send"], () => new ControlInputSettings(Modules)),
         new("Linked Computers", SettingsPage.Network, SharingUi.MonitorIcon,
-            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers"], () => new LinkedComputersSettings(sharing, dialogs, Modules.LinkStore)),
+            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers", "timecode", "variables", "battery names"], () => new LinkedComputersSettings(sharing, dialogs, Modules)),
     ];
 
     // Automation
@@ -837,7 +860,7 @@ public sealed class MainWindow : Window, IAutomationHost
             try { return await question(); }
             finally { isAsking = false; }
         }
-        wizard = new(Modules.Gear, Modules.Planning, Modules.Online, new(
+        wizard = new(Modules.Gear, midi, Modules.Planning, Modules.Online, new(
             name => name == ModuleCards.AudioPage ? new AudioInputsPage(Modules.Gear, ChooseFolder, async (title, message, confirm) =>
             {
                 bool yes = await Ask(() => Modules.Confirm(title, message, confirm));
@@ -952,16 +975,31 @@ public sealed class MainWindow : Window, IAutomationHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
+        if (closing) return;
+        bool isShutdown = e.CloseReason == WindowCloseReason.OSShutdown;
         // Nobody is there to answer about the iPad when the PC itself shuts down.
-        if (closing || (!Session.HasUnsavedChanges && (Modules.Gear.Sharing.Sharing.Count == 0 || e.CloseReason == WindowCloseReason.OSShutdown))) return;
+        if (Session.HasUnsavedChanges || Modules.Gear.Sharing.Sharing.Count > 0 && !isShutdown) ConfirmClose();
+        else if (!Modules.Batteries.Names.HasNamesToRestore) return;
+        else if (isShutdown)
+        {
+            // Holding this window open would call off the shutdown, so the names go back while Windows waits.
+            var wait = new DispatcherFrame();
+            _ = RestoreNames().ContinueWith(_ => wait.Continue = false, TaskScheduler.Default);
+            Dispatcher.UIThread.PushFrame(wait);
+            return;
+        }
+        else RestoreAndClose();
         e.Cancel = true;
-        ConfirmClose();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.Values.Dispose();
+        Modules.Batteries.Dispose();
+        Modules.TimecodeShare?.Dispose();
+        Modules.TimecodeOut?.Dispose();
         Modules.GearAutomation.Dispose();
         Modules.Automations.Dispose();
         Modules.Meters.Clear();
@@ -973,7 +1011,16 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         if (!await MayDiscard("quitting Relay")) return;
         if (DigicoRelay.QuitWarning(Modules.Gear.Sharing.Sharing) is var (title, message) && await modal.Ask(title, message, ["Quit Anyway"], danger: true) is null) return;
+        RestoreAndClose();
+    }
+
+    /// <summary>Consoles get their own channel names back first, unless one keeps Relay waiting.</summary>
+    private Task RestoreNames() => Task.WhenAny(Modules.Batteries.Names.Finish(), Task.Delay(1500));
+
+    private async void RestoreAndClose()
+    {
         closing = true;
+        await RestoreNames();
         Close();
     }
 

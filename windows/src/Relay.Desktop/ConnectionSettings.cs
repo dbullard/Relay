@@ -24,6 +24,8 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     /// <summary>Where <see cref="Connections"/> keeps these.</summary>
     protected abstract string Kind { get; }
     protected abstract string Title { get; }
+    protected virtual bool IsPreview => false;
+    protected bool IsEditing => editing is not null && VisualRoot is not null;
     protected abstract string Intro { get; }
     protected abstract string Empty { get; }
     protected abstract string Footnote { get; }
@@ -47,7 +49,16 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected abstract Control[] Fields(T item);
     protected virtual void Saved(T item) { }
     protected abstract Task Test(T item);
+    /// <summary>Whether it answers at all. Some gear only listens, so there's nothing to say but that it's set up.</summary>
+    protected virtual bool Answers(T item) => true;
+    /// <summary>How a row looks when it isn't tested as the page opens.</summary>
+    protected virtual (IBrush Color, string Word)? Look(T item) => null;
+    /// <summary>One was opened to be changed.</summary>
+    protected virtual void Began(T item) { }
     protected virtual Control? More => null;
+
+    /// <summary>What goes under the fields of one that's already saved, and takes effect at once.</summary>
+    protected virtual Control? Beside(T item) => null;
 
     /// <summary>Another button beside the one that adds.</summary>
     protected virtual Button? Finder => null;
@@ -81,7 +92,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
 
     protected async void Check(T item)
     {
-        if (!IsOn(item))
+        if (!IsOn(item) || !Answers(item) || Look(item) is not null)
         {
             // Turning it on tests it.
             tests.Remove(item.Id);
@@ -98,7 +109,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         if (VisualRoot is not null && editing is null && Instead is null) Refresh();
     }
 
-    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, Instead ?? (editing is { } item ? Editor(item) : List()));
+    protected void Refresh() => Content = SettingsPanel.Frame(Title, IsPreview ? Ui.Row(8, NodeCard.Preview(Ui), Help) : Help, Instead ?? (editing is { } item ? Editor(item) : List()));
 
     private StackPanel List()
     {
@@ -115,7 +126,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     private Grid Row(T item)
     {
         var (name, detail) = (Describe(item).Name, Detail(item));
-        var (color, word) = !IsOn(item) ? (Ui.White(0.2), "Disabled") : tests.GetValueOrDefault(item.Id) switch
+        var (color, word) = Look(item) is { } look ? look : !IsOn(item) ? (Ui.White(0.2), "Disabled") : !Answers(item) ? (Ui.White(0.5), "Ready to send") : tests.GetValueOrDefault(item.Id) switch
         {
             { Works: true } t => ((IBrush)Ui.Lime, $"Connected · {t.Milliseconds} ms"),
             { Works: false } => (Ui.Red, "Connection failed"),
@@ -137,6 +148,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     {
         // Changes go to a copy, so Cancel has nothing to put back.
         (editing, isNew) = (added ? item : Copy(item), added);
+        Began(editing);
         Refresh();
     }
 
@@ -168,7 +180,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             else Refresh();
         }));
         if (!isNew) left.Children.Add(Ui.Plain("Delete", () => { editing = null; Gear.Connections.Remove(Kind, item.Id); }, Ui.Red));
-        return Ui.Column(16, fields, Ui.Split(left, save));
+        var page = Ui.Column(16, fields, Ui.Split(left, save));
+        if (!isNew && Beside(item) is { } beside) page.Children.Insert(1, beside);
+        return page;
     }
 
     protected static Grid Wide(string label, Control field)

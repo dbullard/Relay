@@ -219,12 +219,11 @@ public sealed class WirelessTests
         var fake = new FakeGear();
         fake.AddKlang();
         using var klang = new KlangProcessor(new("10.0.0.40", 9110), "abcd", fake.Network);
-        Assert.False(await klang.Cue(1) && klang.Phase != KlangPhase.Online);
         await Until(() => klang.Phase == KlangPhase.Online && klang.Mixes.Count == 4 && klang.Frame is not null);
-        Assert.Equal(("Drums", "Mix 3", 4), (klang.MixName(1), klang.MixName(3), klang.MixCount));
+        Assert.Equal(("Drums", "Mix 4", 4), (klang.MixName(1), klang.MixName(4), klang.MixCount));
         Assert.Equal([-30, -10, -40, -90], klang.Frame!.Levels);
         fake.Heard.Clear();
-        Assert.True(await klang.Cue(2));
+        Assert.Equal(KlangChangeStatus.Delivered, (await klang.Send(KlangWrite.Cue(2))).Status);
         Assert.Contains(fake.Heard, m => m.StartsWith("/KLANGfabrik/control/AssignCueOut"));
         fake.Udp.Clear();
         fake.Now = fake.Now.AddSeconds(9);

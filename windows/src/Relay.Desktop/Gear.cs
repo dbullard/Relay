@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Avalonia.Media.Imaging;
 using Relay.Core;
 using Relay.Core.Audio;
@@ -42,7 +43,11 @@ public sealed class Gear
     public Shared<SennheiserReceiver.Key, SennheiserReceiver> Sennheiser { get; }
     public Shared<Endpoint, KlangProcessor> Klang { get; }
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
+    /// <summary>A console said what an input is called: its address, its model, the input and the name.</summary>
+    public event Action<Endpoint, string, int, string>? ConsoleNameRead;
     public Shared<Endpoint, ShureCharger> Chargers { get; }
+    public CompanionQueue CompanionQueue { get; }
+    public SmartLights Lights { get; }
 
     /// <summary>DiGiCo consoles an iPad uses through this PC.</summary>
     public DigicoSharing Sharing { get; }
@@ -73,6 +78,8 @@ public sealed class Gear
     public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null, Speech? speech = null, Action<bool>? keepAwake = null)
     {
         (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
+        CompanionQueue = new(Network);
+        Lights = new(Connections, Network);
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
         ProPresenter = new(k => new(k, Network));
         Shure = new(k => new(k.Endpoint, k.Model, k.Channels, Network));
@@ -87,7 +94,12 @@ public sealed class Gear
             ShowAlerts(alerts, sound);
         });
         var lines = new DigicoLines(Network);
-        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines));
+        Consoles = new(k =>
+        {
+            var source = ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines);
+            source.NameRead += (input, name) => ConsoleNameRead?.Invoke(k.Endpoint, k.Model, input, name);
+            return source;
+        });
         Sharing = new(Connections, Network, lines) { KeepAwake = keepAwake ?? Awake.Keep };
         Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
         SplLogging = new(Connections, Inputs, logFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Relay", "SPL Logs"), () => Network.Now());
@@ -126,7 +138,12 @@ public sealed class Gear
 
     /// <summary>Null for a device that isn't on the network, or has no address yet.</summary>
     public Shared<(Endpoint, string?, int), ShureReceiver>.Lease? HoldShure(DeviceProfile device) =>
-        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model?.OnNetwork != false ? Shure.Hold((device.Endpoint with { Port = 2202 }, device.Model?.Id, device.Channels)) : null;
+        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model?.OnNetwork != false ? Shure.Hold(ShureKey(device)) : null;
+
+    private static (Endpoint, string?, int) ShureKey(DeviceProfile device) => (device.Endpoint with { Port = 2202 }, device.Model?.Id, device.Channels);
+
+    /// <summary>The connection to a receiver if something has it open.</summary>
+    public ShureReceiver? RunningShure(DeviceProfile device) => Shure.Peek(ShureKey(device));
 
     public Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease? HoldSennheiser(DeviceProfile device) =>
         device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model is { OnNetwork: true } model
@@ -149,6 +166,49 @@ public sealed class Gear
     public void Trust(DeviceProfile device, string certificate) => Connections.EditSettings("trustedCertificates", o => o[device.Id] = certificate);
 
     public KlangControl KlangControl(DeviceProfile device) => Relay.Core.Gear.KlangControl.From(Connections.Settings("klangControl")?.Obj(device.Id));
+
+    private const string KlangChanges = "klangChanges";
+    private readonly Dictionary<string, KlangLimiter> klangLimiters = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Changes a KLANG processor if its settings allow it, and keeps what was sent in the list Settings shows.
+    /// Every change goes through here.
+    /// </summary>
+    /// <param name="source">What asked for it: "Automation", "Button" or "Cue tile".</param>
+    public async Task<(string? Failure, string Detail)> ChangeKlang(DeviceProfile device, KlangProcessor processor, KlangAction action, string source)
+    {
+        if (KlangControl(device).Problem(device, action) is { } problem) return (problem, "");
+        var (write, refusal) = processor.Plan(action, device.Name);
+        if (write is null) return (refusal, "");
+        if (!klangLimiters.TryGetValue(device.Id, out var limiter)) klangLimiters[device.Id] = limiter = new();
+        if (!limiter.Allows(Network.Now())) return ("Too many KLANG changes at once. Relay skipped this one.", "");
+        string summary = processor.Describe(write);
+        var change = await processor.Send(write);
+        var entry = new KlangLogEntry(Json.NewId(), Network.Now(), device.Id, summary, source, change.Status, change.Detail);
+        KeepKlang(log => [entry, .. log]);
+        if (change.Status == KlangChangeStatus.NotSent) return (change.Detail, "");
+        if (write.Kind == KlangWriteKind.Cue) CuedMixes[device.Id] = write.Mix;
+        if (change.Status == KlangChangeStatus.Sent) _ = Check();
+        return (null, summary);
+
+        async Task Check()
+        {
+            await change.Settled;
+            KeepKlang(log => log.Select(e => e.Id == entry.Id ? e with { Status = change.Status, Detail = change.Detail } : e));
+        }
+    }
+
+    /// <summary>What Relay changed on a processor, the newest first.</summary>
+    public IReadOnlyList<KlangLogEntry> KlangLog(DeviceProfile device) => [.. AllKlangLog.Where(e => Json.SameId(e.DeviceId, device.Id))];
+    public void ClearKlangLog(DeviceProfile device) => KeepKlang(log => log.Where(e => !Json.SameId(e.DeviceId, device.Id)));
+
+    private IEnumerable<KlangLogEntry> AllKlangLog => Connections.Settings(KlangChanges)?.Arr("log")?.OfType<JsonObject>().Select(KlangLogEntry.From).OfType<KlangLogEntry>() ?? [];
+
+    private void KeepKlang(Func<IEnumerable<KlangLogEntry>, IEnumerable<KlangLogEntry>> change)
+    {
+        var kept = change(AllKlangLog.ToList()).Take(KlangLogEntry.Most).ToList();
+        Connections.EditSettings(KlangChanges, all => all["log"] = new JsonArray([.. kept.Select(e => (JsonNode)e.ToJson())]));
+    }
 
     /// <summary>Keeps a name the receiver reported, so tiles can show it before they connect.</summary>
     public void Hear(DeviceProfile device, ShureReceiver receiver)
@@ -190,7 +250,8 @@ public sealed class Gear
         return HeardName(device, channel) ?? $"{device.Name} CH {channel}";
     }
 
-    private string? HeardName(DeviceProfile device, int channel) => device.Kind == DeviceProfile.Sennheiser
+    /// <summary>What the receiver itself calls a channel, or null.</summary>
+    public string? HeardName(DeviceProfile device, int channel) => device.Kind == DeviceProfile.Sennheiser
         ? Sennheiser.Running.FirstOrDefault(r => Json.SameId(r.DeviceId, device.Id))?.State[channel]?.Name : device.ChannelName(channel);
 
     /// <summary>A picture from gear, loaded once for each version of it. Null until it's here, and when there isn't one.</summary>

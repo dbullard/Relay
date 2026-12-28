@@ -9,7 +9,7 @@ using Relay.Core;
 namespace Relay.Desktop;
 
 /// <summary>The sidebar's settings for the Rundown and LIVE modules.</summary>
-internal sealed class PlanningCenterCards(DashboardSession session, PlanningCenter planning, Action openTabSettings, Action openSettings)
+internal sealed class PlanningCenterCards(DashboardSession session, PlanningCenter planning, Action openTabSettings, Action openSettings, ModuleCards others)
 {
     private const SessionChange All = SessionChange.Structure;
     private static readonly (string, string)[] PhotoSources =
@@ -124,18 +124,40 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
         }
         if (c.Shows(RundownColumn.Notes)) cards.Add(Notes(c, RundownRow.Categories(session.Tab!), Change));
 
-        var markers = new List<(string, string)> { ("off", "Off"), ("pcoLive", "PCO Live") };
-        if (c.Marker == "timecode") markers.Add(("timecode", "Timecode"));
-        if (c.Marker == "pcoLiveThenTimecode") markers.Add(("pcoLiveThenTimecode", "PCO Live, then timecode"));
         cards.Add(Ui.Card("Current item",
-            Ui.Setting("Highlight", Ui.Choice("Highlight", markers, c.Marker, v => Set("rundownNowMarkerSource", v))),
+            Ui.Setting("Highlight", Ui.Choice("Highlight", [("off", "Off"), ("pcoLive", "PCO Live"), ("timecode", "Timecode"), ("pcoLiveThenTimecode", "PCO Live, then timecode")], c.Marker, v => Set("rundownNowMarkerSource", v))),
             Note(c.Marker switch
             {
                 "pcoLive" => "Highlights the item a Services LIVE controller is on. Nothing is highlighted while nobody runs LIVE.",
-                "timecode" => "Highlights the item the timecode falls in. Relay for Windows can't read timecode yet, so nothing is highlighted here.",
-                "pcoLiveThenTimecode" => "Follows Services LIVE while someone runs it. The timecode part works on the Mac only.",
+                "timecode" => "Highlights the item the timecode falls in. Nothing is highlighted without timecode lock.",
+                "pcoLiveThenTimecode" => "Follows Services LIVE while someone runs it, and the timecode otherwise.",
                 _ => "No row is highlighted.",
             })));
+        if (c.FollowsTimecode)
+        {
+            JsonObject Timecode()
+            {
+                JsonObject? found = null;
+                module.EditRundown((json, _) =>
+                {
+                    if (json.Obj("rundownNowMarkerTimecode") is null) json["rundownNowMarkerTimecode"] = ModuleModel.TimecodeDefaults();
+                    found = json.Obj("rundownNowMarkerTimecode");
+                });
+                return found!;
+            }
+            var starts = Ui.Field("Service starts at", RundownMarker.Text(c.TimecodeOffset), text =>
+            {
+                if (RundownMarker.Seconds(text) is { } seconds) Change("offset", (json, _) => json["rundownNowMarkerTimecodeOffsetSeconds"] = seconds, SessionChange.Content);
+            }, "00:00:00:00");
+            cards.Add(Ui.Card("Timecode",
+            [
+                .. others.TimecodeSourceRows(c.Timecode, "Rundown", module.Id, Timecode),
+                Ui.Setting("Timecode is", Ui.Choice("Timecode is", [("timeOfDay", "Time of day"), ("fromServiceStart", "From service start")], c.TimecodeFromStart ? "fromServiceStart" : "timeOfDay", v => Set("rundownNowMarkerTimecodeMode", v))),
+                c.TimecodeFromStart ? Ui.Setting("Service starts at", starts) : null,
+                Note(c.TimecodeFromStart ? "This timecode is the first item of the first service time; each item follows at its planned offset."
+                    : "The timecode is read as a clock and compared with each item's start time in Planning Center, in whichever service time it falls."),
+            ]));
+        }
         return [.. cards];
     }
 

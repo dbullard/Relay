@@ -1,6 +1,7 @@
 using Avalonia.Threading;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.SharedValues;
 
 namespace Relay.Desktop;
 
@@ -34,10 +35,11 @@ public sealed class Automations : IDisposable
     }
 
     public Automations(DashboardSession session, PlanningCenter planning, AppSettings settings, IAutomationHost host, IMidiPorts midi, IAutomationOutput output,
-        Gear gear, AutomationRuntime? runtime = null)
+        Gear gear, AutomationRuntime? runtime = null, Relay.Core.SharedValues.SharedValueStore? values = null)
     {
         (Session, this.planning, this.settings, Midi, Gear) = (session, planning, settings, midi, gear);
-        Runtime = runtime ?? new AutomationRuntime(session, output, host);
+        Runtime = runtime ?? new AutomationRuntime(session, output, host, null, values);
+        (Runtime.Sources.Connections, Runtime.Sources.WirelessName) = (() => gear.Connections, gear.HeardName);
         Runtime.HoldsWhenNotLive = settings.HoldsAutomationsWhenNotLive;
         Buttons = new ButtonPresses(session, Runtime);
         session.Opened += Buttons.Clear;
@@ -45,6 +47,14 @@ public sealed class Automations : IDisposable
         second.Tick += (_, _) => OnSecond();
         second.Start();
         session.Changed += _ => MatchInputs();
+        // A variable that follows an OSC address needs the port open too.
+        int membership = -1;
+        Runtime.Sources.Values.Changed += () =>
+        {
+            if (membership == Runtime.Sources.Values.Membership) return;
+            membership = Runtime.Sources.Values.Membership;
+            MatchInputs();
+        };
         planning.Changed += OnPlan;
         planning.Live.Changed += OnLive;
         MatchInputs();
@@ -101,7 +111,7 @@ public sealed class Automations : IDisposable
     private void MatchInputs()
     {
         var ports = new HashSet<int>(Runtime.OscPorts);
-        if (Uses("moduleGroup.oscReceive")) ports.Add(OscPort);
+        if (Uses("moduleGroup.oscReceive") || Session.File is not null && Runtime.Sources.Values.Values.Any(v => v.Binding is ValueBinding.Osc)) ports.Add(OscPort);
         osc.Listen(ports);
 
         bool wantsMidi = settings.MidiInput && Uses("moduleGroup.midiReceive");

@@ -25,7 +25,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
 
     // What's held, by what it's for. Each is let go when nothing needs it any more.
     private readonly Dictionary<string, Shared<Endpoint, KlangProcessor>.Lease> processors = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> cued = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> used = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DeviceProfile Device, Shared<(Endpoint, string?, int), ShureReceiver>.Lease Lease)> shure = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DeviceProfile Device, Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease Lease)> sennheiser = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Device, int Channel), DateTimeOffset> clipped = [];
@@ -75,11 +75,22 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                     : Connections.ResolumeFor(settings.Str("profileId")) is not null ? null
                     : settings.Str("profileId") is null ? "Add a Resolume profile in Settings › Resolume." : "The chosen Resolume profile no longer exists. Pick one in the node’s settings.", $"Fire {target.Label}");
             case "action.klang":
-                var cue = KlangAction.From(settings);
-                var device = Processor(cue);
-                return (!cue.IsOnWindows ? $"{cue.Title} isn’t on Windows yet."
-                    : device is null ? cue.DeviceId is null ? "Choose a KLANG processor in the command’s settings." : "The chosen KLANG processor isn’t set up on this computer."
-                    : Gear.KlangControl(device).Problem(device), device is null ? cue.Summary : $"{device.Name}: {cue.Summary}");
+                var ask = KlangAction.From(settings);
+                var device = Processor(ask);
+                return (device is null ? ask.DeviceId is null ? "Select a KLANG processor." : "The chosen KLANG processor isn’t set up on this computer."
+                    : Gear.KlangControl(device).Problem(device, ask), ask.Text);
+            case ConsoleNode.Key:
+                var console = Connections.Device(settings.Str("deviceId"));
+                var plan = ConsoleNode.Prepare(settings, console, SendsSnippets(console));
+                return (plan.Problem, $"{plan.Text}\nto {console?.Name}");
+            case WirelessSend.Shure or WirelessSend.Sennheiser: return WirelessSend.Plan(key, settings, Connections.Device(settings.Str("deviceId")));
+            case VistaCommand.Key: return VistaCommand.Plan(settings, Connections.Device(settings.Str("selectedDeviceID")));
+            case LightAction.Key:
+                var light = LightAction.From(settings);
+                return (light.Problem ?? (Gear.Lights.Profile(light.ProfileId) is null ? "The selected smart light profile could not be found." : null), light.Text);
+            case CompanionAction.Key:
+                var press = CompanionAction.From(settings);
+                return (CompanionProfile.Choose(Connections.Companions, press.ProfileId).Problem ?? press.Problem, press.Text);
             default:
                 var music = MusicAction.From(settings);
                 try { music.Command(); }
@@ -88,7 +99,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         }
     }
 
-    public async Task<(string? Failure, string Detail)> Send(string key, JsonObject settings)
+    public async Task<(string? Failure, string Detail)> Send(string key, JsonObject settings, string source = "Automation")
     {
         var (problem, text) = Plan(key, settings);
         if (problem is not null) return (problem, "");
@@ -100,11 +111,68 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 catch (GearException e) { return ($"{text} failed: {e.Message}", ""); }
                 return (null, text);
             case "action.resolumeTrigger": return await Fire(Connections.ResolumeFor(settings.Str("profileId"))!.Endpoint, ResolumeTarget.From(settings));
-            case "action.klang": return await Cue(KlangAction.From(settings), text);
+            case "action.klang": return await ChangeKlang(KlangAction.From(settings), source);
+            case ConsoleNode.Key: return await SendToConsole(settings, Connections.Device(settings.Str("deviceId"))!);
+            case WirelessSend.Shure or WirelessSend.Sennheiser:
+                var receiver = Connections.Device(settings.Str("deviceId"))!;
+                try
+                {
+                    string sent = await WirelessSend.Send(key, settings, receiver, Gear.Network, Runtime.SendHttp, default);
+                    if (key == WirelessSend.Shure && WirelessSend.Kind(key, settings) == "setChannelName")
+                    {
+                        // The receiver may not be on a tile to say its new name itself.
+                        var named = WirelessSend.Names(settings, receiver.Channels);
+                        foreach (var (channel, name) in named) context.Batteries?.Names.MicNamed(receiver.Id, channel, name);
+                        if (named.Count(n => receiver.Hear(n.Channel, n.Name)) > 0) Connections.Put("devices", receiver);
+                    }
+                    return (null, sent);
+                }
+                catch (GearException e) { return ($"{receiver.Name}: {e.Message}", ""); }
+            case VistaCommand.Key:
+                var desk = Connections.Device(settings.Str("selectedDeviceID"))!;
+                try { await VistaCommand.Send(settings, desk, Gear.Network, default); }
+                catch (GearException e) { return ($"{desk.Name}: {e.Message}", ""); }
+                return (null, $"Sent to {desk.Name}");
+            case LightAction.Key:
+                var lit = LightAction.From(settings);
+                return await Gear.Lights.Run(lit, default) is { } wrong ? (wrong, "") : (null, lit.Done(Gear.Lights.Profile(lit.ProfileId)!.ShownName));
+            case CompanionAction.Key:
+                var pressed = CompanionAction.From(settings);
+                var companion = CompanionProfile.Choose(Connections.Companions, pressed.ProfileId).Profile!;
+                return await Gear.CompanionQueue.Send(pressed, companion.Endpoint) is { } refused ? (refused, "") : (null, $"{pressed.Done} on {companion.ShownName}");
             default:
                 var music = MusicAction.From(settings);
                 return (await context.Online.Music(music.App).Perform(music.Command()), text);
         }
+    }
+
+    /// <summary>Whether an X32 or M32 gets a plan as snippets rather than cues.</summary>
+    public const string SnippetMode = "x32ShowSendMode";
+    private bool SendsSnippets(DeviceProfile? device) => device is not null && Connections.Settings(SnippetMode)?.Str(device.Id) == "snippets";
+
+    private async Task<(string? Failure, string Detail)> SendToConsole(JsonObject ask, DeviceProfile device)
+    {
+        var plan = ConsoleNode.Prepare(ask, device, SendsSnippets(device));
+        // A snapshot fires before the messages that change what it recalled.
+        var problems = plan.Midi.Select(m => m.Bytes is null ? $"Snapshot {m.Number} is outside 1–509" : Runtime.SendMidi(m.Bytes, m.Port) ? null : $"Couldn’t send {m.Text.ToLowerInvariant()} over MIDI: check the MIDI output").OfType<string>().ToList();
+        if (plan.Commands.Count > 0)
+        {
+            // A channel with a mic's battery level in its name keeps it: "John" goes out as "John 80%".
+            var names = context.Batteries?.Names;
+            var commands = plan.Commands.Select(c => c is ConsoleCommand.ChannelName n && names is not null ? n with { Name = names.NameToSend(device.Id, n.Channel, n.Name) } : c).ToList();
+            var result = await ConsoleCommands.Send(device, commands, Gear.Network, default, Connections.Secret(device.Id), Runtime.SendMidi);
+            // Sending may have saved new battery names on it.
+            device = Connections.Device(device.Id) ?? device;
+            if (result.NewCertificate is { } certificate)
+            {
+                device.Json["consoleTLSCertificateSHA256"] = certificate;
+                Connections.Put("devices", device);
+            }
+            if (result.Failure is { } failure) problems.Add(failure);
+            else Runtime.Sources.KeepConsoleNames(device, plan.Named);
+        }
+        if (plan.Skipped > 0) problems.Add(plan.Skipped == 1 ? "1 action couldn't be built and was skipped" : $"{plan.Skipped} actions couldn't be built and were skipped");
+        return problems.Count > 0 ? (string.Join("; ", problems), "") : (null, $"Sent to {device.Name}");
     }
 
     public ProPresenterClient Client(ProPresenterProfile profile) => new(profile.Endpoint, Connections.Secret(profile.Id), profile.Transport, Gear.Network);
@@ -136,7 +204,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
 
     private DeviceProfile? Processor(KlangAction action) => Connections.Device(action.DeviceId) is { Kind: DeviceProfile.Klang } device ? device : null;
 
-    private async Task<(string? Failure, string Detail)> Cue(KlangAction action, string text)
+    private async Task<(string? Failure, string Detail)> ChangeKlang(KlangAction action, string source)
     {
         var device = Processor(action)!;
         if (!processors.TryGetValue(device.Id, out var lease))
@@ -144,14 +212,11 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
             if (Gear.HoldKlang(device) is not { } held) return ($"{device.Name} has no address yet. Add it in Settings › External Devices.", "");
             processors[device.Id] = lease = held;
         }
-        // The processor drops Relay's cue when Relay leaves, so one that was used stays connected until the dashboard closes.
-        cued.Add(device.Id);
+        // The processor drops Relay's cue when Relay leaves, and a change is checked after it's sent, so one that was used stays connected until the dashboard closes.
+        used.Add(device.Id);
         var processor = lease.Value;
         for (int i = 0; i < 30 && processor.Phase == KlangPhase.Connecting; i++) await Gear.Network.Wait(TimeSpan.FromMilliseconds(100), default);
-        int mix = action.Kind == "cue" ? action.Mix : 0;
-        if (!await processor.Cue(mix)) return (processor.Failure ?? $"{device.Name} isn’t connected.", "");
-        Gear.CuedMixes[device.Id] = mix;
-        return (null, text);
+        return await Gear.ChangeKlang(device, processor, action, source);
     }
 
     // What changed
@@ -173,16 +238,17 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         bool live = context.IsLive && context.File() is not null;
         IReadOnlyList<(string Node, JsonObject Settings)> Watched(string kind) => live ? Runtime.Watching(kind) : [];
 
-        // KLANG
-        var wanted = live ? Runtime.Actions("action.klang").Select(KlangAction.From).Where(a => a.IsOnWindows).Select(Processor).OfType<DeviceProfile>()
-            .Where(d => Gear.KlangControl(d).Problem(d) is null).DistinctBy(d => d.Id).ToList() : [];
-        Release(processors, id => cued.Contains(id) || wanted.Any(d => Json.SameId(d.Id, id)));
+        // KLANG. A mix has to be read before it can be changed, so what may be asked for is followed ahead of time.
+        var wanted = live ? Runtime.Actions("action.klang").Concat(ButtonActions("klang")).Select(KlangAction.From).Select(a => (Action: a, Device: Processor(a)))
+            .Where(a => a.Device is { } d && Gear.KlangControl(d).Problem(d, a.Action) is null).Select(a => a.Device!)
+            .Concat(Connections.Devices.Where(d => d.Kind == DeviceProfile.Klang && context.Values.Uses($"klang_{d.Name}"))).DistinctBy(d => d.Id).ToList() : [];
+        Release(processors, id => used.Contains(id) || wanted.Any(d => Json.SameId(d.Id, id)));
         foreach (var device in wanted)
             if (!processors.ContainsKey(device.Id) && Gear.HoldKlang(device) is { } lease) processors[device.Id] = lease;
 
         // Wireless
         IReadOnlyList<DeviceProfile> Receivers(string kind, bool isShure, string device) => [.. Watched(kind).Select(t => WirelessTrigger.From(t.Settings, isShure)).Where(t => t.IsReady)
-            .Select(t => Connections.Device(t.DeviceId)).OfType<DeviceProfile>().Where(d => d.Kind == device).DistinctBy(d => d.Id)];
+            .Select(t => t.DeviceId).Concat(live ? context.Values.Receivers : []).Select(Connections.Device).OfType<DeviceProfile>().Where(d => d.Kind == device).DistinctBy(d => d.Id)];
         var wantedShure = Receivers("moduleGroup.shure", true, DeviceProfile.Shure);
         foreach (string id in shure.Keys.Where(id => !wantedShure.Any(d => Json.SameId(d.Id, id))).ToList())
         {
@@ -237,6 +303,15 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         hasMeters = Watched("moduleGroup.dbThreshold").Count > 0;
         if (!hasMeters) measured.Clear();
     }
+
+    /// <summary>The settings of one kind of command in every Button tile.</summary>
+    private IEnumerable<JsonObject> ButtonActions(string kind) =>
+        from module in (context.File()?.Tabs ?? []).SelectMany(t => t.Tiles).SelectMany(t => t.Modules)
+        where module.Type == "button"
+        from button in module.Settings.Arr("buttons")?.OfType<JsonObject>() ?? []
+        from action in button.Arr("actions")?.OfType<JsonObject>() ?? []
+        where action.Obj("action")?.Str("type") == kind
+        select action.Obj("action")!.Obj(kind) ?? [];
 
     private static void Release<TKey, T>(Dictionary<TKey, T> held, Func<TKey, bool> isWanted) where TKey : notnull where T : IDisposable
     {
@@ -345,7 +420,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         {
             var receiver = s.Lease.Value;
             return new(s.Device.Name, receiver.IsConnected && now - receiver.HeardAt < ShureQuiet, [.. receiver.State.Channels.Select(c => new TriggerReading(c.Number,
-                c.Name ?? s.Device.ChannelName(c.Number) ?? $"CH {c.Number}", c.BatteryPercent, c.RfBars, null, clipped.TryGetValue((id, c.Number), out var at) && now - at < ClipLasts,
+                c.Name ?? s.Device.ChannelName(c.Number) ?? $"CH {c.Number}", c.BatteryPercent, c.RfBars, c.LevelNow(now), clipped.TryGetValue((id, c.Number), out var at) && now - at < ClipLasts,
                 c.IsOn(now) == true, c.Status.Interference, c.Status.EncryptionMismatch))]);
         }
         if (!sennheiser.TryGetValue(id, out var e)) return null;
@@ -358,7 +433,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
     /// <summary>For when the dashboard closes.</summary>
     public void Clear()
     {
-        cued.Clear();
+        used.Clear();
         Release(processors, _ => false);
         foreach (var (_, lease) in shure.Values)
         {

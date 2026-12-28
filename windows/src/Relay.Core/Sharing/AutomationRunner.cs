@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Relay.Core.Automation;
 
@@ -23,19 +25,22 @@ public sealed record RunnerClaim(long Epoch, double Since)
 /// <summary>What a computer says on the network about the dashboard it has open.</summary>
 /// <param name="Claim">Null while it lets another computer send.</param>
 /// <param name="IsHeld">Hold Automations is on there, where they run.</param>
-public sealed record AutomationAd(string DashboardId, RunnerClaim? Claim, bool IsHeld)
+/// <param name="Shape">The same for two copies whose automations are built the same (<see cref="AutomationRunner.ShapeOf"/>). Null until it's known, and from an older Relay.</param>
+public sealed record AutomationAd(string DashboardId, RunnerClaim? Claim, bool IsHeld, string? Shape = null)
 {
     /// <summary>The names the Mac app gives these (AutomationRunnerTXT).</summary>
     public IEnumerable<string> ToTexts()
     {
         yield return $"ad={DashboardId}";
+        if (Shape is not null) yield return $"af={Shape}";
         if (Claim is null) yield break;
         yield return $"ac={Claim}";
         if (IsHeld) yield return "ah=1";
     }
 
     public static AutomationAd? From(IReadOnlyDictionary<string, string> texts) =>
-        texts.GetValueOrDefault("ad") is { Length: > 0 and <= 64 } id ? new(id, RunnerClaim.Parse(texts.GetValueOrDefault("ac")), texts.GetValueOrDefault("ah") == "1") : null;
+        texts.GetValueOrDefault("ad") is { Length: > 0 and <= 64 } id ? new(id, RunnerClaim.Parse(texts.GetValueOrDefault("ac")), texts.GetValueOrDefault("ah") == "1",
+            texts.GetValueOrDefault("af") is { Length: > 0 and <= 64 } shape ? shape : null) : null;
 }
 
 /// <summary>A linked computer that has a dashboard with automations open.</summary>
@@ -61,6 +66,7 @@ public sealed record HoldProblem(string RunnerName, bool WantedHeld, string Reas
 /// </summary>
 public sealed class AutomationRunner
 {
+    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan LongestLook = TimeSpan.FromSeconds(10), HoldNews = TimeSpan.FromSeconds(10), HoldMoves = TimeSpan.FromHours(4);
 
     private readonly DashboardSession session;
@@ -71,6 +77,8 @@ public sealed class AutomationRunner
     private DateTimeOffset? heldSince;
     private (string Runner, bool IsHeld, DateTimeOffset Until)? awaitedHold;
     private (string Runner, string Problem)? failedTrigger;
+    private string? shape;
+    private DateTimeOffset? editedAt;
     private bool isFollowing;
     private object? shown;
 
@@ -86,7 +94,11 @@ public sealed class AutomationRunner
         runtime.HeldChanged += OnHeldChanged;
         runtime.HeardForAnother += PassOn;
         session.Opened += Update;
-        session.Changed += _ => Update();
+        session.Changed += _ =>
+        {
+            editedAt = Now();
+            Update();
+        };
         link.Changed += Update;
         link.Ticked += Update;
         link.HoldAsked = (dashboard, held) =>
@@ -115,6 +127,9 @@ public sealed class AutomationRunner
     /// <summary>Computers with this dashboard open that don't send, because this one does.</summary>
     public IReadOnlyList<string> AlsoOpenOn { get; private set; } = [];
     public HoldProblem? HoldProblem { get; private set; }
+
+    /// <summary>Computers with a copy of this dashboard whose automations differ from the ones here.</summary>
+    public IReadOnlyList<string> DifferentOn { get; private set; } = [];
 
     /// <summary>Why triggers heard here don't reach the computer that sends, or null.</summary>
     public string? TriggerProblem => Runner is not { } runner ? null
@@ -146,6 +161,30 @@ public sealed class AutomationRunner
         return graphs.Any(IsLinkedUp) ? graphs[0].Str("id")?.ToUpperInvariant() : null;
     }
 
+    /// <summary>
+    /// How the automations are built: which nodes there are and what is linked, not their settings or places, because
+    /// counters and toggles keep their state in their settings. Null when nothing is linked, or while a tab still
+    /// has a board of its own: the Mac app moves those into the shared one with new ids.
+    /// </summary>
+    public static string? ShapeOf(DashboardFile file)
+    {
+        if (IdOf(file) is not { } id || file.Root.Obj("universalGraph") is not { } graph || AutomationBoards.Running(file).Any(b => b.TabId is not null)) return null;
+        static string Id(JsonObject o, string key) => o.Str(key)?.ToUpperInvariant() ?? "";
+        var lines = (graph.Arr("links") ?? []).OfType<JsonObject>()
+            .Select(l => $"link:{Id(l, "fromTileId")}/{l.Str("fromPortId")}->{Id(l, "toTileId")}/{l.Str("toPortId")}:{l.Str("kind")}:{(l.Bool("isEnabled") == true ? "true" : "false")}")
+            .Concat((graph.Arr("moduleGroupNodeInstances") ?? []).OfType<JsonObject>().Select(n => $"node:{n.Str("groupKey")}:{Id(n, "id")}"))
+            .Concat(graph.Where(t => t.Key.EndsWith("ByNodeId", StringComparison.Ordinal)).SelectMany(t => (t.Value as JsonObject ?? []).Select(row => $"{t.Key}:{row.Key}")))
+            .Select(line => $"{id}>{line}").Order(StringComparer.Ordinal);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))))[..16];
+    }
+
+    /// <summary>“Make This a Separate Dashboard”: its automations get a new id, so computers with the original open no longer hold for this one.</summary>
+    public void MakeSeparate() => session.EditDocument("Make Separate Dashboard", () =>
+    {
+        foreach (var graph in session.File!.Tabs.Where(t => !t.RunsElsewhere).Select(t => t.Json.Obj("graph")).Prepend(session.File.Root.Obj("universalGraph")).OfType<JsonObject>())
+            graph["id"] = Json.NewId();
+    });
+
     private bool Runs(string dashboard)
     {
         Update();
@@ -158,7 +197,9 @@ public sealed class AutomationRunner
     {
         var now = Now();
         string? id = session.File is { } file ? IdOf(file) : null;
-        if (id != DashboardId) (DashboardId, claim, openedAt) = (id, null, now);
+        if (id != DashboardId) (DashboardId, claim, openedAt, shape, editedAt) = (id, null, now, null, DateTimeOffset.MinValue);
+        // Worked out once the editing pauses, because a big board takes a moment.
+        if (editedAt is { } edited && now - edited >= Quiet) (shape, editedAt) = (session.File is { } open ? ShapeOf(open) : null, null);
         Decide(now);
     }
 
@@ -184,6 +225,7 @@ public sealed class AutomationRunner
 
         bool wasHeldBy = State == RunnerState.HeldBy;
         (Runner, AlsoOpenOn) = (null, []);
+        DifferentOn = others.Where(p => shape is not null && p.Ad.Shape is not null && p.Ad.Shape != shape).Select(p => p.Name).Distinct().Order(StringComparer.CurrentCulture).ToList();
         if (strongest is not null && !(claim is not null && RunnerClaim.Outranks(claim, link.DeviceId, strongest.Ad.Claim!, strongest.DeviceId)))
             (claim, Runner, State) = (null, strongest, RunnerState.HeldBy);
         else if (DashboardId is not null && claim is null && now < LookingUntil()) State = RunnerState.Looking;
@@ -198,9 +240,9 @@ public sealed class AutomationRunner
         // Held here, and another computer turns out to run them (now): they're held there too. A hold from long ago doesn't move.
         else if (!wasHeldBy && runtime.IsHeld && heldSince is { } since && now - since < HoldMoves) AskToHold(true);
         FollowHold(now);
-        link.Announce(DashboardId is null ? null : new(DashboardId, claim, claim is not null && runtime.IsHeld));
+        link.Announce(DashboardId is null ? null : new(DashboardId, claim, claim is not null && runtime.IsHeld, shape));
 
-        var show = (State, Runner?.Name, string.Join('|', AlsoOpenOn), HoldProblem, TriggerProblem);
+        var show = (State, Runner?.Name, string.Join('|', AlsoOpenOn), string.Join('|', DifferentOn), HoldProblem, TriggerProblem);
         if (show.Equals(shown)) return;
         shown = show;
         Changed?.Invoke();

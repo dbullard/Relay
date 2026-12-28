@@ -31,17 +31,17 @@ public static class GraphValues
         _ => now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
     };
 
-    /// <summary>A variable's value now: what's linked into it, else what an automation last set, else its manual value.</summary>
-    public static string Variable(AutomationGraph graph, GraphNode node, DateTime now, int depth = 0)
+    /// <summary>A variable's value now: what's linked into it, else the Shared Value it follows, else what an automation last set, else its manual value.</summary>
+    public static string Variable(AutomationGraph graph, GraphNode node, DateTime now, GraphSources sources, int depth = 0)
     {
         var settings = graph.Settings(node);
         string type = settings.Str("valueType") ?? "text";
-        if (Linked(graph, node, now, depth) is { } linked)
+        if (Linked(graph, node, now, sources, depth) is { } linked)
         {
             string value = Coerce(linked, type);
             if (type == "text" || value.Length > 0) return value;
         }
-        if (settings.Str("sharedValueToken") is not null) return "";
+        if (FollowedValue(settings) is { } token) return Coerce(sources.Values.Text(token) ?? "", type);
         return type switch
         {
             "number" or "float" => Number(settings.Num("currentNumberValue") ?? settings.Num("manualNumberValue") ?? 0, type == "number"),
@@ -50,21 +50,11 @@ public static class GraphValues
         };
     }
 
-    private static string? Linked(AutomationGraph graph, GraphNode node, DateTime now, int depth)
-    {
-        if (depth > 16 || graph.DataInput(node.Id) is not { } input) return null;
-        var settings = graph.Settings(input.Node);
-        string? text = input.Node.Kind.Key switch
-        {
-            "source.staticLabel" when settings.Str("mode") == "labelList" =>
-                (settings.Str("label") ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0),
-            "source.staticLabel" => (settings.Str("label") ?? "").Trim(),
-            "source.currentTime" => CurrentTime(settings.Str("format"), now),
-            "utility.variable" => Variable(graph, input.Node, now, depth + 1),
-            _ => null,
-        };
-        return string.IsNullOrEmpty(text) ? null : text;
-    }
+    /// <summary>The Shared Value a variable follows. Automations can't change one that does.</summary>
+    public static string? FollowedValue(JsonObject variable) => variable.Str("sharedValueToken")?.Trim() is { Length: > 0 } token ? token : null;
+
+    private static string? Linked(AutomationGraph graph, GraphNode node, DateTime now, GraphSources sources, int depth) =>
+        depth > 16 || graph.DataInput(node.Id) is not { } input ? null : sources.Texts(graph, input.Node, now, depth) is [var first, ..] ? first : null;
 
     private static string Coerce(string raw, string type) => type switch
     {
@@ -75,6 +65,7 @@ public static class GraphValues
 
     public static void Update(JsonObject variable, Payload payload, DateTime now)
     {
+        if (FollowedValue(variable) is not null) return;
         void Set(string key, JsonNode? value)
         {
             if (value is null) variable.Remove(key);
@@ -112,16 +103,15 @@ public static class GraphValues
         _ => action.Str("textValue") ?? "",
     };
 
-    public static ConditionResult Check(AutomationGraph graph, GraphNode condition, Payload payload, DateTime now)
+    public static ConditionResult Check(AutomationGraph graph, GraphNode condition, Payload payload, DateTime now, GraphSources sources)
     {
         var settings = graph.Settings(condition);
         string comparison = settings.Str("operator") ?? "isTrue";
-        string wanted = settings.Str("comparisonText") ?? "";
+        string wanted = sources.Values.Render(settings.Str("comparisonText") ?? "");
 
         ConditionResult Answer(string value, string kind, bool? result) => new(result ?? false, value, payload, now,
             result is null ? $"'{Choices.Name(Choices.Operators, comparison)}' doesn't apply to {kind} values" : null);
-        ConditionResult Text(string label, string value) => comparison is "equals" or "notEquals" or "contains" && SendText.SharedValue(wanted) is { } token
-            ? new(false, $"{label}: {value}", payload, now, SendText.NeedsSharedValue(token)) : Answer($"{label}: {value}", "text", TextMatches(value, comparison, wanted));
+        ConditionResult Text(string label, string value) => Answer($"{label}: {value}", "text", TextMatches(value, comparison, wanted));
         ConditionResult Num(string label, double value) =>
             Answer($"{label}: {Number(value, false)}", "number", NumberMatches(value, comparison, settings.Num("comparisonNumber") ?? 0));
         ConditionResult YesNo(string label, bool value) =>
@@ -135,7 +125,7 @@ public static class GraphValues
             case "variable":
                 if (settings.Str("variableNodeId") is not { } id || graph.Nodes.GetValueOrDefault(id) is not { Kind.Key: "utility.variable" } node)
                     return Missing("Variable: <not selected>");
-                string value = Variable(graph, node, now);
+                string value = Variable(graph, node, now, sources);
                 var variable = graph.Settings(node);
                 return variable.Str("valueType") switch
                 {

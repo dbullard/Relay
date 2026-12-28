@@ -473,7 +473,7 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         return module;
     }
 
-    private static JsonObject TimecodeDefaults() => new() { ["timecodeMIDISourceID"] = -1, ["showHeader"] = true };
+    public static JsonObject TimecodeDefaults() => new() { ["timecodeMIDISourceID"] = -1, ["showHeader"] = true };
 
     public static JsonObject CreateMusicPlayer() => Create(new JsonObject
     {

@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.SharedValues;
 using Relay.Desktop;
 using Xunit;
 
@@ -302,6 +303,14 @@ public sealed partial class WindowTests
         }
         Assert.Equal(1, Automations.Runtime.Fires(receive)!.Value.Count);
         Session.EditBoard("Remove Node", g => g.Remove([receive]));
+        Assert.False(Automations.IsOscOpen);
+        // A variable that follows an address needs the port too.
+        var values = Automations.Runtime.Sources.Values;
+        values.Create("fader", new ValueBinding.Osc("/fader", Relay.Core.SharedValues.ValueType.Number));
+        Settle();
+        Assert.True(Automations.IsOscOpen);
+        values.Delete([.. values.Values.Select(v => v.Id)]);
+        Settle();
         Assert.False(Automations.IsOscOpen);
     }
 

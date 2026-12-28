@@ -41,6 +41,8 @@ public sealed class ShureChannel(int number, ShureFamily family)
     // Battery
 
     public int? BatteryPercent => exactPercent ?? (bars is { } b ? b * 20 : null);
+    /// <summary>The percentage comes from bars, which is all an AA pack gives.</summary>
+    public bool IsBatteryApproximate => exactPercent is null && bars is not null;
     public int? BatteryMinutes { get; private set; }
     private int? exactPercent, bars;
 
@@ -82,6 +84,9 @@ public sealed class ShureChannel(int number, ShureFamily family)
     public bool Clip { get; private set; }
 
     private void SetLevel(double value, DateTimeOffset now) => (level, LevelAt) = (value, now);
+
+    /// <summary>The level last heard, or null once it's too old to mean anything.</summary>
+    public double? LevelNow(DateTimeOffset now) => LevelAt is { } at && now - at <= MeterFor ? right > 0 ? (level + right) / 2 : level : null;
 
     /// <summary>The level to draw now. It jumps up at once and falls back gently.</summary>
     public (double Left, double Right, bool Clip) Meter(DateTimeOffset now)

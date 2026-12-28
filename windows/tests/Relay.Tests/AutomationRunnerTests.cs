@@ -91,6 +91,29 @@ public class AutomationRunnerTests
     }
 
     [AvaloniaFact]
+    public async Task Two_versions_are_noticed_and_can_be_made_separate()
+    {
+        var (mac, pc, send) = await Open(new TestNetwork());
+        using (mac)
+        using (pc)
+        {
+            await Task.Delay(1000);
+            Assert.Empty(pc.Runner.DifferentOn);
+            // Another place or setting isn't another version.
+            pc.Session.EditBoard("x", g => g.SettingsToEdit(g.Nodes[send])["address"] = "/other");
+            await Task.Delay(1000);
+            Assert.Empty(pc.Runner.DifferentOn);
+            pc.Session.EditBoard("x", g => g.Add("utility.toggle", 0, 0));
+            await SharingPeerTests.Until(() => pc.Runner.DifferentOn.SequenceEqual(["Booth Mac"]) && mac.Runner.DifferentOn.SequenceEqual(["Stage PC"]), "noticed");
+            Assert.Equal((RunnerState.HeldBy, RunnerState.RunsHere), (pc.Runner.State, mac.Runner.State));
+            pc.Runner.MakeSeparate();
+            await SharingPeerTests.Until(() => pc.Runner.State == RunnerState.RunsHere && mac.Runner.AlsoOpenOn.Count == 0, "separate");
+            Assert.Empty(pc.Runner.DifferentOn);
+            Assert.Empty(mac.Runner.DifferentOn);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Hold_works_from_either_computer()
     {
         var (mac, pc, _) = await Open(new TestNetwork());
@@ -180,8 +203,8 @@ public class AutomationRunnerTests
         Assert.True(RunnerClaim.Outranks(new(0, 1), "B", new(0, 9), "A"));
         Assert.True(RunnerClaim.Outranks(new(0, 1), "A", new(0, 1), "B"));
 
-        var ad = new AutomationAd("ID", claim, true);
-        Assert.Equal(["ad=ID", "ac=2:1766635200.125", "ah=1"], ad.ToTexts());
+        var ad = new AutomationAd("ID", claim, true, "abcd");
+        Assert.Equal(["ad=ID", "af=abcd", "ac=2:1766635200.125", "ah=1"], ad.ToTexts());
         Assert.Equal(ad, AutomationAd.From(ad.ToTexts().Select(t => t.Split('=')).ToDictionary(t => t[0], t => t[1])));
         Assert.Equal(["ad=ID"], new AutomationAd("ID", null, true).ToTexts());
     }

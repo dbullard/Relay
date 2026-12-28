@@ -365,9 +365,10 @@ public sealed class PlanningCenter
     // Photos
 
     /// <summary>A person's Planning Center photo. The links are public, so the sign-in isn't sent with them.</summary>
-    public Task<Bitmap?> Photo(string? url)
+    public Task<Bitmap?> Photo(string? url, int width = 128)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return Task.FromResult<Bitmap?>(null);
+        if (width > 128) uri = PcoPhoto.Sized(uri, width);
         if (photos.TryGetValue(uri.AbsoluteUri, out var known) && !(known.IsCompleted && known.Result is null)) return known;
         return photos[uri.AbsoluteUri] = Load();
 
@@ -378,7 +379,7 @@ public sealed class PlanningCenter
                 using var response = await http.GetAsync(uri);
                 if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 5_000_000) return null;
                 using var stream = new MemoryStream(await response.Content.ReadAsByteArrayAsync());
-                return Bitmap.DecodeToWidth(stream, 128);
+                return Bitmap.DecodeToWidth(stream, width);
             }
             catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException or ArgumentException or InvalidOperationException) { return null; }
         }

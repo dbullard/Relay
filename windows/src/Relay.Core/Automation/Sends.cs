@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Relay.Core.SharedValues;
 
 namespace Relay.Core.Automation;
 
@@ -241,19 +242,6 @@ public static class SendText
             _ => hex,
         };
     }
-
-    // Shared Values
-
-    private static readonly Regex tokens = new(@"#\{([^}]+)\}|#([A-Za-z0-9_]+)", RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// The first Shared Value a text asks for. Relay for Mac puts its value in place; this app has no Shared
-    /// Values yet, so what needs one isn't sent rather than sent with a hole in it.
-    /// </summary>
-    public static string? SharedValue(params string?[] texts) =>
-        texts.Select(t => tokens.Match(t ?? "")).FirstOrDefault(m => m.Success)?.Value;
-
-    public static string NeedsSharedValue(string token) => $"This uses the Shared Value {token}. Shared Values aren’t on Windows yet.";
 }
 
 /// <summary>What an action or button would send, worked out and checked before anything goes out.</summary>
@@ -274,11 +262,12 @@ public abstract record PreparedSend
     };
 
     /// <summary>Null for an action that isn't an outside send this app can do.</summary>
-    public static PreparedSend? From(string actionKey, JsonObject settings) => actionKey switch
+    /// <param name="values">Where a request's <c>#{name}</c> is read from.</param>
+    public static PreparedSend? From(string actionKey, JsonObject settings, SharedValueStore values) => actionKey switch
     {
         "action.oscSend" => FromOsc(settings),
         "action.midiSend" => FromMidi(Midi.Bytes(settings), settings.Int("destinationUniqueID")),
-        "action.httpRequest" => FromHttp(settings),
+        "action.httpRequest" => FromHttp(settings, values),
         _ => null,
     };
 
@@ -321,13 +310,15 @@ public abstract record PreparedSend
         }
     }
 
-    private static PreparedSend FromHttp(JsonObject settings)
+    private static readonly Regex braced = new(@"#\{[^}]+\}", RegexOptions.CultureInvariant);
+
+    private static PreparedSend FromHttp(JsonObject settings, SharedValueStore values)
     {
         string url = (settings.Str("urlString") ?? "").Trim(), headers = (settings.Str("headersJSON") ?? "").Trim(), body = (settings.Str("body") ?? "").Trim();
         if (url.Length == 0) return new Refused("Enter a URL before sending.");
-        // An address can end in #section, which isn't a Shared Value; only the braced form is looked for there.
-        string? token = url.Contains("#{", StringComparison.Ordinal) ? SendText.SharedValue(url[url.IndexOf("#{", StringComparison.Ordinal)..]) : null;
-        if ((token ?? SendText.SharedValue(headers, body)) is { } needed) return new Refused(SendText.NeedsSharedValue(needed));
+        // An address can end in #section, which isn't a Shared Value; only the braced form is one there.
+        url = braced.Replace(url, m => values.Render(m.Value));
+        (headers, body) = (values.RenderJson(headers), values.RenderJson(body));
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return new Refused($"“{url}” isn't a valid URL.");
         var list = new List<(string, string)>();
         if (headers.Length > 0)
