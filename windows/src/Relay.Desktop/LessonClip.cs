@@ -169,7 +169,10 @@ internal static partial class Motion
     [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
     private static partial int SystemParametersInfo(uint action, uint number, out int value, uint update);
 
-    public static bool IsReduced => OperatingSystem.IsWindows() && SystemParametersInfo(0x1042, 0, out int isOn, 0) != 0 && isOn == 0;
+    /// <summary>For tests, which run on computers with either setting.</summary>
+    internal static bool? Reduced { get; set; }
+
+    public static bool IsReduced => Reduced ?? (OperatingSystem.IsWindows() && SystemParametersInfo(0x1042, 0, out int isOn, 0) != 0 && isOn == 0);
 
     /// <summary>Plays a change from one keyframe to another, unless movement is off.</summary>
     public static void Play(Animatable target, TimeSpan length, int times, params (Setter From, Setter To)[] changes)

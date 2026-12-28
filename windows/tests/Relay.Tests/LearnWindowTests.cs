@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Desktop;
@@ -108,22 +109,38 @@ public sealed partial class WindowTests
         Assert.True(Session.IsOpen);
     }
 
-    [AvaloniaFact]
-    public async Task A_clip_that_played_to_its_end_counts_as_watched_and_can_be_paused()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_clip_that_played_to_its_end_counts_as_watched_and_can_be_paused(bool withoutMovement)
     {
-        window.New(1920, 1080);
-        window.OpenLearn("inspector");
-        // It lasts about four seconds.
-        for (int i = 0; i < 1000 && settings.WatchedLessons.Count == 0; i++)
+        Motion.Reduced = withoutMovement;
+        try
         {
+            window.New(1920, 1080);
+            window.OpenLearn("inspector");
             Settle();
-            await Task.Delay(20);
+            // With Windows' animation effects off, it shows its first picture and waits for Play.
+            if (withoutMovement)
+            {
+                await Until(() => Shown<LessonClip>()!.GetVisualDescendants().OfType<Image>().First().Source is not null);
+                Click(Named("Play clip"));
+            }
+            Assert.NotNull(Named("Pause clip"));
+            // It lasts about seven seconds, and longer where pictures are slow to come. Nothing has to be drawn meanwhile.
+            for (int i = 0; i < 6000 && settings.WatchedLessons.Count == 0; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Settle();
+            Assert.True(Shows("1 of 12 lessons watched"));
+            Click(Named("Pause clip"));
+            Assert.NotNull(Named("Play clip"));
+            Click(Named("Play clip"));
+            Assert.NotNull(Named("Pause clip"));
         }
-        Assert.True(Shows("1 of 12 lessons watched"));
-        Click(Named("Pause clip"));
-        Assert.NotNull(Named("Play clip"));
-        Click(Named("Play clip"));
-        Assert.NotNull(Named("Pause clip"));
+        finally { Motion.Reduced = null; }
     }
 
     [AvaloniaTheory]
