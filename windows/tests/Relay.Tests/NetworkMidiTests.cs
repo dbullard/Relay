@@ -19,7 +19,9 @@ internal sealed class FakeServices : IServiceBrowser
     public IReadOnlyList<FoundService> Found { get; private set; } = [];
     public event Action? Changed;
 
-    public void Show(params FakeMidiSession[] sessions)
+    public void Show(params FakeMidiSession[] sessions) => ShowAt([.. sessions.Select(s => (s.Name, s.Address))]);
+
+    public void ShowAt(params (string Name, IPEndPoint Address)[] sessions)
     {
         Found = [.. sessions.Select(s => new FoundService(NetworkMidi.Service, s.Name, s.Address, new Dictionary<string, string>()))];
         Changed?.Invoke();
@@ -120,6 +122,56 @@ internal sealed class FakeMidiSession : IDisposable
     public void Dispose()
     {
         stopping.Cancel();
+        control.Dispose();
+        data.Dispose();
+    }
+}
+
+/// <summary>Another computer that connects to this one, on loopback. Built from Apple's description, not from the app's code.</summary>
+internal sealed class FakeMidiCaller : IDisposable
+{
+    private readonly Socket control = Open(), data = Open();
+    private readonly IPEndPoint controlTo, dataTo;
+    private readonly byte[] token = [1, 2, 3, 4], id = [0x61, 0, 0, 7];
+
+    public FakeMidiCaller(int port)
+    {
+        (controlTo, dataTo) = (new(IPAddress.Loopback, port), new(IPAddress.Loopback, port + 1));
+        control.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        data.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    }
+
+    private static Socket Open() => new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveTimeout = 10_000 };
+
+    private static byte[] Next(Socket from)
+    {
+        var buffer = new byte[2000];
+        return buffer[..from.Receive(buffer)];
+    }
+
+    /// <summary>The answer to an invitation: "OK" and the name it gave, or "NO".</summary>
+    public string Invite(bool onData, string name = "Pro Tools Mac")
+    {
+        var (socket, to) = onData ? (data, dataTo) : (control, controlTo);
+        socket.SendTo([0xFF, 0xFF, (byte)'I', (byte)'N', 0, 0, 0, 2, .. token, .. id, .. Encoding.UTF8.GetBytes(name), 0], to);
+        byte[] answer = Next(socket);
+        Assert.Equal(token, answer[8..12]);
+        return Encoding.ASCII.GetString(answer, 2, 2) + (answer.Length > 16 ? " " + Encoding.UTF8.GetString(answer[16..^1]) : "");
+    }
+
+    public byte[] Clock(byte[] now)
+    {
+        data.SendTo([0xFF, 0xFF, (byte)'C', (byte)'K', .. id, 0, 0, 0, 0, .. now, .. new byte[16]], dataTo);
+        return Next(data);
+    }
+
+    public void Send(ushort sequence, params byte[] section) => data.SendTo([0x80, 0x61, (byte)(sequence >> 8), (byte)sequence, 0, 0, 0, 1, .. id, .. section], dataTo);
+    public byte[] NextMidi() => Next(data);
+    public string NextCommand() => Encoding.ASCII.GetString(Next(control), 2, 2);
+    public void End() => control.SendTo([0xFF, 0xFF, (byte)'B', (byte)'Y', 0, 0, 0, 2, .. token, .. id], controlTo);
+
+    public void Dispose()
+    {
         control.Dispose();
         data.Dispose();
     }
@@ -271,6 +323,127 @@ public sealed class NetworkMidiTests : IDisposable
         Assert.DoesNotContain("data IN", mac.Heard);
     }
 
+    /// <summary>What was told to the network: a name and a port, or that it's gone.</summary>
+    private readonly ConcurrentQueue<(string Name, int Port)> told = [];
+
+    private sealed class Goodbye(Action say) : IDisposable { public void Dispose() => say(); }
+
+    private NetworkMidi Open(string name, IServiceBrowser? browser = null)
+    {
+        var open = new NetworkMidi(name, () => browser ?? new FakeServices(), Fast, (called, port) =>
+        {
+            told.Enqueue((called, port));
+            return new Goodbye(() => told.Enqueue((called, 0)));
+        }, IPAddress.Loopback);
+        open.Open(true);
+        Assert.Null(open.OpenProblem);
+        return open;
+    }
+
+    [Fact]
+    public async Task Another_computer_connects_to_this_one()
+    {
+        using var open = Open("Stage PC");
+        open.Received += (message, _) => received.Enqueue(Convert.ToHexString(message));
+        Assert.True(told.TryPeek(out var here));
+        using var caller = new FakeMidiCaller(here.Port);
+        // MIDI's port is only for those that asked on the first.
+        Assert.Equal("NO", caller.Invite(onData: true));
+        Assert.Equal("OK Stage PC", caller.Invite(onData: false));
+        Assert.False(open.Send([0x90, 60, 100]));
+        Assert.Equal("OK Stage PC", caller.Invite(onData: true));
+        // An answer can get lost, and then it asks again.
+        Assert.Equal("OK Stage PC", caller.Invite(onData: true));
+        Assert.Equal([new NetworkMidiPeer("Pro Tools Mac", false, true, null, true)], open.Peers);
+
+        byte[] now = [0, 0, 0, 0, 0, 1, 2, 3], clock = caller.Clock(now);
+        Assert.Equal(((byte)1, (36, "CK")), (clock[8], (clock.Length, Encoding.ASCII.GetString(clock, 2, 2))));
+        Assert.Equal(now, clock[12..20]);
+
+        caller.Send(65535, 0x03, 0x90, 60, 100);
+        caller.Send(65535, 0x03, 0x90, 60, 100);
+        caller.Send(0, 0x03, 0x80, 60, 0);
+        await Until(() => received.Count == 2);
+        Assert.Equal(["903C64", "803C00"], received);
+        Assert.Equal("RS", caller.NextCommand());
+        Assert.True(open.Send([0xB0, 7, 127]));
+        Assert.Equal([3, 0xB0, 7, 127], caller.NextMidi()[12..]);
+
+        caller.End();
+        await Until(() => open.Peers.Count == 0);
+        Assert.False(open.Send([0x90, 60, 100]));
+
+        // One that goes quiet is let go of, and so is everyone when it's turned off.
+        caller.Invite(onData: false);
+        caller.Invite(onData: true);
+        await Until(() => open.Peers.Count == 0);
+        Assert.Equal("BY", caller.NextCommand());
+        caller.Invite(onData: false);
+        caller.Invite(onData: true);
+        open.Open(false);
+        Assert.Equal("BY", caller.NextCommand());
+        Assert.Equal((false, 0), (open.IsOpen, told.Last().Port));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_that_connect_to_each_other_hear_everything_once(bool atOnce)
+    {
+        FakeServices forBooth = new(), forStage = new();
+        using NetworkMidi booth = Open("Booth PC", forBooth), stage = Open("Stage PC", forStage);
+        ConcurrentQueue<string> heardInBooth = [], heardOnStage = [];
+        booth.Received += (message, _) => heardInBooth.Enqueue(Convert.ToHexString(message));
+        stage.Received += (message, _) => heardOnStage.Enqueue(Convert.ToHexString(message));
+        int Port(string name) => told.First(t => t.Name == name).Port;
+        forBooth.ShowAt(("Stage PC", new(IPAddress.Loopback, Port("Stage PC"))), ("Booth PC", new(IPAddress.Loopback, Port("Booth PC"))));
+        forStage.ShowAt(("Booth PC", new(IPAddress.Loopback, Port("Booth PC"))));
+        bool Has(NetworkMidi midi, string other) => midi.Peers.Any(p => p.Name == other && p is { IsWanted: true, IsConnected: true });
+        booth.Connect("Stage PC");
+        if (!atOnce)
+        {
+            await Until(() => Has(booth, "Stage PC") && stage.Peers.Any(p => p is { Name: "Booth PC", IsGuest: true }));
+            // It isn't in its own list.
+            using (booth.Watch()) Assert.Single(booth.Peers);
+        }
+        stage.Connect("Booth PC");
+        // Whoever was first, one connection stays, and both show it as connected.
+        for (int calm = 0; calm < 40;)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+            calm = Has(booth, "Stage PC") && Has(stage, "Booth PC") ? calm + 1 : 0;
+        }
+        Assert.Equal((1, 1), (booth.Peers.Count, stage.Peers.Count));
+        Assert.True(booth.Send([0x90, 1, 1]) && stage.Send([0x90, 2, 2]));
+        await Until(() => !heardInBooth.IsEmpty && !heardOnStage.IsEmpty);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(["900202", "900101"], heardInBooth.Concat(heardOnStage));
+        stage.Disconnect("Booth PC");
+        booth.Disconnect("Stage PC");
+        await Until(() => !booth.Send([0x90, 1, 1]) && !stage.Send([0x90, 2, 2]));
+    }
+
+    [Fact]
+    public void Announces_a_session_that_a_search_finds()
+    {
+        using var announcer = new ServiceAnnouncer(NetworkMidi.Service, "Stage. PC", 5004, false);
+        using var browser = new ServiceBrowser([NetworkMidi.Service], false);
+        var mac = new IPEndPoint(IPAddress.Parse("10.0.0.5"), 5353);
+        byte[] question = Bonjour.Questions([("_apple-midi._udp.local", 12)]);
+        var (answer, toAll) = Assert.Single(announcer.Answer(question, mac, false));
+        Assert.True(toAll);
+        Assert.Empty(browser.Take(answer, IPAddress.Parse("10.0.0.6"), DateTime.UtcNow));
+        var found = Assert.Single(browser.Found);
+        Assert.Equal(("_apple-midi._udp", "Stage. PC", "10.0.0.6:5004"), (found.Type, found.Name, found.Address.ToString()));
+        Assert.False(Assert.Single(announcer.Answer(question, new(mac.Address, 61000), false)).ToAll);
+        Assert.Empty(announcer.Answer(Bonjour.Questions([("_http._tcp.local", 12)]), mac, false));
+        // It hears itself, and that isn't another computer with its name.
+        Assert.Empty(announcer.Answer(answer, mac, true));
+        Assert.Equal("Stage. PC", announcer.Instance);
+        Assert.Single(announcer.Answer(answer, mac, false));
+        Assert.Equal("Stage. PC (2)", announcer.Instance);
+    }
+
     [Fact]
     public void Searches_only_while_it_has_to()
     {
@@ -287,6 +460,14 @@ public sealed class NetworkMidiTests : IDisposable
 public sealed partial class WindowTests
 {
     private readonly FakeServices networkMidi = new();
+    private int midiPort;
+
+    /// <summary>Network MIDI that only this computer can reach, and that tells no one about itself.</summary>
+    private Relay.Core.Midi.NetworkMidi LocalNetworkMidi() => new("Booth PC", () => networkMidi, NetworkMidi.Pace.Usual, (_, port) =>
+    {
+        midiPort = port;
+        return new MemoryStream();
+    }, IPAddress.Loopback);
 
     [AvaloniaFact]
     public async Task Daw_transport_connects_over_network_midi()
@@ -317,8 +498,20 @@ public sealed partial class WindowTests
         await Until(() => output.Sent.Contains("midi 90007F"));
         Assert.True(window.Modules.NetworkMidi.Send([0x90, 0, 0x7F], NetworkMidiPorts.Port.Id));
         await Until(() => mac.Midi.Any(p => p[12..].SequenceEqual(new byte[] { 3, 0x90, 0, 0x7F })));
+        // It can also be the other computer that connects.
+        Assert.False(this.settings.NetworkMidiIsOpen);
+        Click(ScrolledTo(Named("Let others connect")));
+        await Until(() => ShowsPart("Any computer on this network can connect to “Booth PC”"));
+        Assert.True(this.settings.NetworkMidiIsOpen);
+        using var caller = new FakeMidiCaller(midiPort);
+        Assert.Equal("OK Booth PC", caller.Invite(onData: false, "Ableton Mac"));
+        Assert.Equal("OK Booth PC", caller.Invite(onData: true, "Ableton Mac"));
+        await Until(() => Shows("Connected to this PC"));
+        ScrolledTo(Find<ComboBox>("Counter source"));
+        Snapshot("network-midi-open");
         // As when the app closes.
         window.Modules.NetworkMidi.Dispose();
+        Assert.Equal("BY", caller.NextCommand());
         await Until(() => mac.Heard.Contains("control BY"));
     }
 }

@@ -27,6 +27,8 @@ public sealed class AppSettings
 
     /// <summary>Whether network MIDI is on, and the computers it connects to by itself.</summary>
     public bool NetworkMidi { get; set; }
+    /// <summary>Other computers may connect to this one's network MIDI.</summary>
+    public bool NetworkMidiIsOpen { get; set; }
     public List<string> NetworkMidiComputers { get; set; } = [];
 
     /// <summary>The timecode linked computers can follow, and the one sent as MIDI timecode, as <see cref="TimecodeSource.Stored"/> reads them. Null for none.</summary>

@@ -27,8 +27,8 @@ internal sealed class NetworkMidiRows : StackPanel
     {
         var network = ports.Network;
         var peers = network.Peers;
-        if (peers.All(p => p.Name != chosen || p.IsWanted)) chosen = null;
-        string now = $"{network.IsOn} {chosen} {string.Join('\n', peers)}";
+        if (peers.All(p => p.Name != chosen || p.IsWanted || p.IsGuest)) chosen = null;
+        string now = $"{network.IsOn} {network.IsOpen} {network.OpenProblem} {chosen} {string.Join('\n', peers)}";
         if (now == drawn) return;
         drawn = now;
         Children.Clear();
@@ -37,16 +37,27 @@ internal sealed class NetworkMidiRows : StackPanel
             ports.TurnOn();
             Draw();
         })));
-        foreach (var peer in peers.Where(p => p.IsWanted))
+        if (network.IsOn)
         {
-            Children.Add(Ui.Setting(peer.Name, Ui.Row(8, Ui.Text(peer.IsConnected ? "Connected" : "Connecting…", 13, 400, Ui.Secondary), Ui.Plain("Disconnect", () =>
+            Children.Add(Ui.Setting("Let others connect", Ui.Switch("Let others connect", network.IsOpen, on =>
+            {
+                ports.Open(on);
+                Draw();
+            })));
+            Children.Add(Ui.Wrapped(network.OpenProblem is { } why ? $"Other computers can’t connect: {why}" : network.IsOpen
+                ? $"Any computer on this network can connect to “{network.Name}” and send MIDI to Relay. If Windows asks, allow Relay on private networks."
+                : "Turn this on to connect from the other computer, for example in Audio MIDI Setup on a Mac.", 11, Ui.Secondary));
+        }
+        foreach (var peer in peers.Where(p => p.IsWanted || p.IsGuest))
+        {
+            Children.Add(Ui.Setting(peer.Name, Ui.Row(8, Ui.Text(peer.IsGuest ? "Connected to this PC" : peer.IsConnected ? "Connected" : "Connecting…", 13, 400, Ui.Secondary), Ui.Plain("Disconnect", () =>
             {
                 ports.Disconnect(peer.Name);
                 Draw();
             }))));
             if (peer.Problem is { } problem && !peer.IsConnected) Children.Add(Ui.Wrapped(problem, 11, Ui.Secondary));
         }
-        var others = peers.Where(p => !p.IsWanted).ToList();
+        var others = peers.Where(p => !p.IsWanted && !p.IsGuest).ToList();
         if (others.Count > 0)
         {
             var connect = Ui.Plain("Connect", () =>

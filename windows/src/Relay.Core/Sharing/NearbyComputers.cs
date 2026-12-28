@@ -102,10 +102,15 @@ public sealed class Bonjour : INearbyComputers
     private void Name()
     {
         // A label holds at most 63 bytes. Two computers with one name can't both have it here.
+        instance = Name(advert!.DeviceName, renames);
+    }
+
+    /// <summary>A name that fits, with a number behind it once another computer turns out to have it.</summary>
+    internal static string Name(string name, int renames)
+    {
         string suffix = renames == 0 ? "" : $" ({renames + 1})";
-        string name = advert!.DeviceName;
         while (Encoding.UTF8.GetByteCount(name + suffix) > 63) name = name[..^1];
-        instance = name + suffix;
+        return name + suffix;
     }
 
     internal static Socket Open()
@@ -213,12 +218,8 @@ public sealed class Bonjour : INearbyComputers
         lock (gate)
         {
             if (advert is null || socket is null) return;
-            string me = $"{instance}.{Service}";
-            bool wanted = packet.Questions.Any(q =>
-                (Same(q.Name, Service) && (q.Type is Ptr or Any)) || (Same(q.Name, me) && (q.Type is Srv or Txt or Any)) || (Same(q.Name, host) && (q.Type is A or Any)));
-            bool list = packet.Questions.Any(q => Same(q.Name, ServiceList) && (q.Type is Ptr or Any));
-            if (list) Send(Message(response: true, w => Record(w, ServiceList, Ptr, ServiceTtl, false, d => WriteName(d, Service))));
-            if (!wanted) return;
+            if (AsksForList(packet)) Send(InList(Service));
+            if (!AsksFor(packet, Service, instance, host)) return;
             // A simple client asks from its own port and only hears an answer sent back there.
             if (from.Port != 5353)
             {
@@ -228,6 +229,14 @@ public sealed class Bonjour : INearbyComputers
             Send(Announcement(goodbye: false));
         }
     }
+
+    internal static bool AsksForList(Packet packet) => packet.Questions.Any(q => Same(q.Name, ServiceList) && (q.Type is Ptr or Any));
+
+    /// <summary>The answer to which kinds of service there are.</summary>
+    internal static byte[] InList(string service) => Message(response: true, w => Record(w, ServiceList, Ptr, ServiceTtl, false, d => WriteName(d, service)));
+
+    internal static bool AsksFor(Packet packet, string service, string instance, string host) => packet.Questions.Any(q =>
+        (Same(q.Name, service) && (q.Type is Ptr or Any)) || (Same(q.Name, $"{instance}.{service}") && (q.Type is Srv or Txt or Any)) || (Same(q.Name, host) && (q.Type is A or Any)));
 
     private void Learn(Packet packet, IPEndPoint from)
     {
@@ -289,31 +298,39 @@ public sealed class Bonjour : INearbyComputers
     private byte[] Announcement(bool goodbye, Packet? replyTo = null)
     {
         var me = advert!;
-        string name = $"{instance}.{Service}";
+        return Announcement(Service, instance, host, me.Port,
+        [
+            $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", me.SharesTimecode ? "tc=1" : "tc=0", .. me.Automation?.ToTexts() ?? [],
+        ], goodbye, replyTo);
+    }
+
+    /// <summary>What a service on this computer says about itself, or that it's going away.</summary>
+    /// <param name="service">Such as "_relay._tcp.local".</param>
+    internal static byte[] Announcement(string service, string instance, string host, int port, IReadOnlyList<string> texts, bool goodbye, Packet? replyTo = null)
+    {
+        string name = $"{instance}.{service}";
         uint Ttl(uint usual) => goodbye ? 0 : replyTo is null ? usual : 10;
         bool unique = replyTo is null;
         return Message(response: true, w =>
         {
-            Record(w, Service, Ptr, Ttl(ServiceTtl), false, d => WriteService(d, instance));
+            Record(w, service, Ptr, Ttl(ServiceTtl), false, d => WriteService(d, instance, service));
             Record(w, name, Srv, Ttl(HostTtl), unique, d =>
             {
                 Short(d, 0);
                 Short(d, 0);
-                Short(d, me.Port);
+                Short(d, port);
                 WriteName(d, host);
-            }, instance);
+            }, (instance, service));
             Record(w, name, Txt, Ttl(ServiceTtl), unique, d =>
             {
-                foreach (string entry in (IEnumerable<string>)
-                [
-                    $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", me.SharesTimecode ? "tc=1" : "tc=0", .. me.Automation?.ToTexts() ?? [],
-                ])
+                // Nothing to say is still one text, an empty one.
+                foreach (string entry in texts.DefaultIfEmpty(""))
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(entry);
                     d.Write([(byte)Math.Min(255, bytes.Length)]);
                     d.Write(bytes.AsSpan(0, Math.Min(255, bytes.Length)));
                 }
-            }, instance);
+            }, (instance, service));
             if (!goodbye)
                 foreach (var address in Addresses()) Record(w, host, A, Ttl(HostTtl), unique, d => d.Write(address.GetAddressBytes()));
         }, replyTo);
@@ -350,11 +367,11 @@ public sealed class Bonjour : INearbyComputers
         w.Questions++;
     }
 
-    /// <param name="label">The computer's name in front of the service, which can itself hold dots.</param>
-    private static void Record(Writer w, string name, int type, uint ttl, bool unique, Action<Stream> write, string? label = null)
+    /// <param name="named">The computer's name and the service, since the name can itself hold dots.</param>
+    private static void Record(Writer w, string name, int type, uint ttl, bool unique, Action<Stream> write, (string Label, string Service)? named = null)
     {
-        if (label is null) WriteName(w.Data, name);
-        else WriteService(w.Data, label);
+        if (named is not { } n) WriteName(w.Data, name);
+        else WriteService(w.Data, n.Label, n.Service);
         Short(w.Data, type);
         Short(w.Data, unique ? 0x8001 : 1);
         Short(w.Data, (int)(ttl >> 16));
@@ -366,10 +383,10 @@ public sealed class Bonjour : INearbyComputers
         w.Answers++;
     }
 
-    private static void WriteService(Stream s, string label)
+    private static void WriteService(Stream s, string label, string service)
     {
         WriteLabel(s, label);
-        WriteName(s, Service);
+        WriteName(s, service);
     }
 
     private static void WriteName(Stream s, string name)

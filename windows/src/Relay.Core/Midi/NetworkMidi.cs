@@ -5,11 +5,12 @@ using System.Net.Sockets;
 namespace Relay.Core.Midi;
 
 /// <param name="Problem">Why it isn't connected although it should be. Null while that's still being tried.</param>
-public sealed record NetworkMidiPeer(string Name, bool IsWanted, bool IsConnected, string? Problem);
+/// <param name="IsGuest">It connected to this computer by itself.</param>
+public sealed record NetworkMidiPeer(string Name, bool IsWanted, bool IsConnected, string? Problem, bool IsGuest = false);
 
 /// <summary>
 /// This computer's side of Apple's network MIDI, which Audio MIDI Setup shows on a Mac. It connects to sessions on other
-/// computers and keeps those connections. Others can't connect to it, so it isn't announced on the network.
+/// computers and keeps those connections. Others can connect to it, and find it on the network, only while that's allowed.
 /// Everything sent goes to every connected computer, as in one session on a Mac.
 /// </summary>
 public sealed class NetworkMidi : IDisposable
@@ -21,7 +22,10 @@ public sealed class NetworkMidi : IDisposable
     private readonly Dictionary<string, Connection> wanted = new(StringComparer.Ordinal);
     private readonly uint id = (uint)Random.Shared.NextInt64(1, uint.MaxValue);
     private readonly Pace pace;
+    private readonly Func<string, int, IDisposable> announce;
+    private readonly IPAddress listensOn;
     private IServiceBrowser? browser;
+    private NetworkMidiHost? host;
     private int viewers;
     private bool isOn, isDisposed;
 
@@ -42,10 +46,46 @@ public sealed class NetworkMidi : IDisposable
 
     public NetworkMidi(string name, Func<IServiceBrowser>? browse = null) : this(name, browse, Pace.Usual) { }
 
-    internal NetworkMidi(string name, Func<IServiceBrowser>? browse, Pace pace) =>
-        (Name, this.browse, this.pace) = (name, browse ?? (() => new ServiceBrowser(Service)), pace);
+    /// <param name="announce">Lets other computers find a session by its name and port, until the result is disposed.</param>
+    internal NetworkMidi(string name, Func<IServiceBrowser>? browse, Pace pace, Func<string, int, IDisposable>? announce = null, IPAddress? listensOn = null) =>
+        (Name, this.browse, this.pace, this.announce, this.listensOn) =
+            (name, browse ?? (() => new ServiceBrowser(Service)), pace, announce ?? ((called, port) => new ServiceAnnouncer(Service, called, port)), listensOn ?? IPAddress.Any);
 
     public bool IsOn { get { lock (gate) return isOn; } }
+
+    private NetworkMidiHost? Host { get { lock (gate) return host; } }
+
+    /// <summary>Whether other computers can connect to this one.</summary>
+    public bool IsOpen { get { lock (gate) return host is not null; } }
+
+    /// <summary>Why other computers can't connect although they should be able to.</summary>
+    public string? OpenProblem { get; private set; }
+
+    /// <summary>Lets other computers find this one and connect to it, or stops that and lets go of those that have.</summary>
+    public void Open(bool open)
+    {
+        if (open) TurnOn();
+        NetworkMidiHost? closing = null;
+        lock (gate)
+        {
+            if (isDisposed || open == (host is not null)) return;
+            OpenProblem = null;
+            if (!open) (closing, host) = (host, null);
+            else
+            {
+                try { host = new(this, id, pace, listensOn, announce); }
+                catch (SocketException e) { OpenProblem = e.Message; }
+            }
+        }
+        closing?.Dispose();
+        Changed?.Invoke();
+    }
+
+    internal void Hear(byte[] message, long at) => Received?.Invoke(message, at);
+    internal void Tell() => Changed?.Invoke();
+
+    /// <summary>Whether this computer already joined the session with that number, so its MIDI would come twice.</summary>
+    internal bool HasJoined(uint session) { lock (gate) return wanted.Values.Any(c => c.Joined == session); }
 
     /// <summary>The computers it should be connected to, whether it is or not.</summary>
     public IReadOnlyList<string> Wanted { get { lock (gate) return [.. wanted.Keys]; } }
@@ -56,7 +96,9 @@ public sealed class NetworkMidi : IDisposable
         {
             lock (gate)
                 return [.. wanted.Values.Select(c => new NetworkMidiPeer(c.Name, true, c.IsConnected, c.Problem))
-                    .Concat((browser?.Found ?? []).Select(f => f.Name).Distinct().Where(n => !wanted.ContainsKey(n)).Select(n => new NetworkMidiPeer(n, false, false, null)))
+                    .Concat((host?.Guests ?? []).Where(g => !wanted.Values.Any(c => c.AsGuest == g.Session)).Select(g => new NetworkMidiPeer(g.Name, false, true, null, true)))
+                    // This computer hears itself too.
+                    .Concat((browser?.Found ?? []).Where(f => host is null || f.Address.Port != host.Port || !f.Name.StartsWith(Name, StringComparison.Ordinal)).Select(f => f.Name).Distinct().Where(n => !wanted.ContainsKey(n)).Select(n => new NetworkMidiPeer(n, false, false, null)))
                     .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)];
         }
     }
@@ -87,12 +129,19 @@ public sealed class NetworkMidi : IDisposable
     public void Disconnect(string name)
     {
         Connection? connection;
+        NetworkMidiHost? guests;
         lock (gate)
         {
-            if (!wanted.Remove(name, out connection)) return;
-            Look();
+            guests = host;
+            if (wanted.Remove(name, out connection)) Look();
+        }
+        if (connection is null)
+        {
+            guests?.LetGo(name);
+            return;
         }
         connection.Dispose();
+        if (connection.AsGuest is not 0 and var session) guests?.LetGo(session);
         Changed?.Invoke();
     }
 
@@ -144,8 +193,9 @@ public sealed class NetworkMidi : IDisposable
     {
         if (message.Length == 0) return false;
         Connection[] to;
-        lock (gate) to = [.. wanted.Values.Where(c => c.IsConnected)];
-        bool sent = false;
+        NetworkMidiHost? guests;
+        lock (gate) (to, guests) = ([.. wanted.Values.Where(c => c.IsConnected)], host);
+        bool sent = guests?.Send(message) == true;
         foreach (var connection in to) sent |= connection.Send(message);
         return sent;
     }
@@ -160,14 +210,17 @@ public sealed class NetworkMidi : IDisposable
     public void Dispose()
     {
         Connection[] ending;
+        NetworkMidiHost? closing;
         lock (gate)
         {
             if (isDisposed) return;
             isDisposed = true;
             ending = [.. wanted.Values];
             wanted.Clear();
+            (closing, host) = (host, null);
             Look();
         }
+        closing?.Dispose();
         foreach (var connection in ending) connection.Dispose();
     }
 
@@ -182,9 +235,15 @@ public sealed class NetworkMidi : IDisposable
     {
         private readonly CancellationTokenSource stopping = new();
         private volatile Session? session;
+        private volatile uint asGuest;
 
         public string Name => name;
-        public bool IsConnected => session is not null;
+        public bool IsConnected => session is not null || IsGuest;
+        private bool IsGuest => asGuest != 0 && owner.Host?.Has(asGuest) == true;
+        /// <summary>The number of the session it's in.</summary>
+        public uint? Joined => session?.Other;
+        /// <summary>The number it had when it last answered, which is how it's known when it connects here itself.</summary>
+        public uint AsGuest => asGuest;
         public string? Problem { get; private set; }
 
         public void Start() => _ = Task.Run(Run);
@@ -204,6 +263,15 @@ public sealed class NetworkMidi : IDisposable
                         string? problem;
                         try { problem = await Join(address, stop); }
                         catch (SocketException e) { problem = e.Message; }
+                        // It connected to this computer itself, and turns down a second connection.
+                        if (IsGuest)
+                        {
+                            Problem = null;
+                            owner.Update();
+                            while (IsGuest) await Task.Delay(TimeSpan.FromMilliseconds(250), stop);
+                            owner.Update();
+                            continue;
+                        }
                         Show(problem);
                         await Task.Delay(owner.pace.Retry, stop);
                         lookingSince = Stopwatch.GetTimestamp();
@@ -222,9 +290,25 @@ public sealed class NetworkMidi : IDisposable
         private async Task<string?> Join(IPEndPoint address, CancellationToken stop)
         {
             using var joining = new Session(owner, address);
+            try { return await Join(joining, stop); }
+            finally { asGuest = joining.Other; }
+        }
+
+        private async Task<string?> Join(Session joining, CancellationToken stop)
+        {
             if (await joining.Join(stop) is { } problem) return problem;
             session = joining;
             Problem = null;
+            // It had connected to this computer as well. One connection is enough, and both choose the same one.
+            if (owner.Host is { } guests && guests.Has(joining.Other))
+            {
+                if (owner.id > joining.Other)
+                {
+                    session = null;
+                    return "It’s already connected";
+                }
+                guests.LetGo(joining.Other);
+            }
             owner.Update();
             try { return await joining.Keep(stop); }
             finally
@@ -266,7 +350,7 @@ public sealed class NetworkMidi : IDisposable
         private readonly long startedAt = Stopwatch.GetTimestamp();
         private TaskCompletionSource<bool>? answer;
         private ushort sequence = (ushort)Random.Shared.Next(ushort.MaxValue);
-        private uint other;
+        private volatile uint other;
         private long heardAt = Stopwatch.GetTimestamp();
         private bool isOver;
 
@@ -278,6 +362,9 @@ public sealed class NetworkMidi : IDisposable
             _ = Listen(controlSocket, control);
             _ = Listen(dataSocket, data);
         }
+
+        /// <summary>The other session's number for itself.</summary>
+        public uint Other => other;
 
         private static (Socket Control, Socket Data) Pair(AddressFamily family)
         {
@@ -384,7 +471,10 @@ public sealed class NetworkMidi : IDisposable
                     other = NetworkMidiCommand.Number(packet, 12);
                     Volatile.Read(ref answer)?.TrySetResult(true);
                     break;
-                case NetworkMidiCommand.Refuse when NetworkMidiCommand.Number(packet, 8) == token: Volatile.Read(ref answer)?.TrySetResult(false); break;
+                case NetworkMidiCommand.Refuse when NetworkMidiCommand.Number(packet, 8) == token:
+                    other = NetworkMidiCommand.Number(packet, 12);
+                    Volatile.Read(ref answer)?.TrySetResult(false);
+                    break;
                 case NetworkMidiCommand.End when NetworkMidiCommand.Number(packet, 12) == other:
                     lock (sending) isOver = true;
                     ended.TrySetResult("It ended the connection");

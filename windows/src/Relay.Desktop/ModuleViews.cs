@@ -112,8 +112,8 @@ public sealed class ModuleContext
     public IMidiPorts? Midi { get; init; }
     /// <summary>Those and network MIDI. The window sets it before anything is drawn.</summary>
     public NetworkMidiPorts NetworkMidi { get; set; } = null!;
-    /// <summary>Looks for network MIDI on other computers. Null for the real search; tests set their own.</summary>
-    public Func<Relay.Core.IServiceBrowser>? FindNetworkMidi { get; init; }
+    /// <summary>This computer's network MIDI, when a test sets its own.</summary>
+    public Relay.Core.Midi.NetworkMidi? NetworkMidiSession { get; init; }
     public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
 
     /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>

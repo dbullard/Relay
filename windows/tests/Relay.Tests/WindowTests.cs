@@ -64,7 +64,7 @@ public sealed partial class WindowTests : IDisposable
         window = new MainWindow(settings, new ModuleContext
         {
             ValuesPath = null, LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, FindNetworkMidi = () => networkMidi, Output = output,
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, NetworkMidiSession = LocalNetworkMidi(), Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
