@@ -199,7 +199,7 @@ public sealed partial class WindowTests
         {
             var gear = g.Add("action.oscSend", 0, 0);
             var node = g.Json.Arr("moduleGroupNodeInstances")!.OfType<System.Text.Json.Nodes.JsonObject>().First(n => n.Str("id") == gear.Id);
-            node["groupKey"] = Relay.Core.Automation.NodeCatalog.All.First(k => !k.OnWindows && k.Category == Relay.Core.Automation.NodeCategory.Actions).Key;
+            node["groupKey"] = "action.fromANewerMac";
         });
         string trigger = Session.Board!.Nodes.Values.First(n => n.Kind.Key == "moduleGroup.oscReceive").Id, missing = Session.Board.Nodes.Values.First(n => !n.Kind.OnWindows).Id;
         Session.EditBoard("Link Nodes", g => g.Link(g.Nodes[trigger], Relay.Core.Automation.Ports.Node(trigger), g.Nodes[missing]));

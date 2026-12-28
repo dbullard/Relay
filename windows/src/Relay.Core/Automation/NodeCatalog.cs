@@ -118,7 +118,7 @@ public static class NodeCatalog
             () => New(("actionKind", "selectNextTab"), ("refreshDeviceOptions", RefreshOptions("allDevices")))),
         new("action.setVariable", "Set Variable", "Set a Variable node to a fixed value", A, "equal", "setVariableActionConfigByNodeId",
             () => New(("valueType", "text"), ("textValue", ""), ("numberValue", 0.0), ("booleanValue", false))),
-        new("action.lanNotify", "LAN Notification", "Send a notification to Relay peers on LAN", A, "wifi", OnWindows: false),
+        new(LanNotice.Key, "LAN Notification", "Send a notification to Relay peers on LAN", A, "wifi", LanNotice.Table, LanNotice.Create, AddTitle: "Send LAN Notification"),
         new("action.sendAllConsoles", "Send to All Consoles", "Send snapshots/assignments to all connected consoles", A, "bolt", "sendAllConsolesActionConfigByNodeId",
             () => New(("includeAssignments", true), ("includeSnapshots", true), ("staggerMs", 0))),
         new("action.smartLightControl", "Smart Light Control", "Control smart lights, plugs, and scenes", A, "bulb", LightAction.Table, LightAction.Create, Preview: true),

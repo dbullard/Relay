@@ -80,6 +80,7 @@ public sealed partial class AutomationFixtureTests
         }
         string trigger = ids["moduleGroup.manualTrigger"], console = ids[ConsoleNode.Key], people = ids[People.Node];
         With(settings("moduleGroup.valueTrigger"), ("token", "#{rack_a_pastor_battery}"), ("rule", "below"), ("comparison", "20"), ("holdSeconds", 2.0), ("cooldownSeconds", 30.0));
+        With(settings(LanNotice.Key), ("title", "Doors"), ("message", "#{now_playing}"), ("targetMode", LanNotice.One), ("peerDeviceId", Json.NewId()), ("durationSeconds", 5.0));
         With(settings("action.sendAllConsoles"), ("includeSnapshots", false), ("staggerMs", 250));
 
         With(settings(ConsoleNode.Key), ("assignmentsTriggerNodeId", trigger), ("snapshotsTriggerNodeId", trigger));

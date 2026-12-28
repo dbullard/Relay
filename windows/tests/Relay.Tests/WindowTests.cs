@@ -59,12 +59,14 @@ public sealed partial class WindowTests : IDisposable
     {
         audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        // Learn Relay's cards come up by themselves, over what other tests look at.
+        (settings.HasOfferedLessons, settings.HasOfferedAutomationLesson) = (true, true);
         online = new(kept, internet, gear.Network, _ => music) { OpenBrowser = uri => opened = uri };
         var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext
         {
             ValuesPath = null, LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, FindNetworkMidi = () => networkMidi, Output = output,
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, NetworkMidiSession = LocalNetworkMidi(), Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,

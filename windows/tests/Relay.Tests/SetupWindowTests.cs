@@ -136,6 +136,8 @@ public sealed partial class WindowTests
         Snapshot("setup-devices");
         Click(WithText("Add All"));
         Assert.True(Shows("4 devices added"));
+        // The receiver's channel names come a moment later and redraw the wizard, which would take a button from under this test.
+        await Until(() => Saved.Devices.Any(d => d.HeardName(1) is not null));
         Click(WithText("Add by IP…"));
         Assert.True(Shows("Add Device") && Shows("Find your devices"));
         Click(WithText("Cancel"));

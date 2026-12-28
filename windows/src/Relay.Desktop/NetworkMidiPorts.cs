@@ -21,6 +21,7 @@ public sealed class NetworkMidiPorts : IMidiPorts
         network.Received += OnReceived;
         if (settings.NetworkMidi) network.TurnOn();
         if (settings.NetworkMidi) foreach (string name in settings.NetworkMidiComputers) network.Connect(name);
+        if (settings.NetworkMidi && settings.NetworkMidiIsOpen) network.Open(true);
     }
 
     public IReadOnlyList<MidiPort> Inputs => WithNetwork(local.Inputs);
@@ -43,6 +44,14 @@ public sealed class NetworkMidiPorts : IMidiPorts
     public void Disconnect(string name)
     {
         Network.Disconnect(name);
+        Save();
+    }
+
+    /// <summary>Lets other computers connect to this one, or stops that.</summary>
+    public void Open(bool open)
+    {
+        Network.Open(open);
+        settings.NetworkMidiIsOpen = open;
         Save();
     }
 

@@ -25,6 +25,7 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly AutomationControls automationControls;
     private readonly Toolbar toolbar;
     private readonly Sidebar sidebar;
+    private readonly HealthWatch health;
     private readonly Inspector inspector;
     /// <summary>Questions about other computers get their own layer: they can come up over any panel, which has to stay open.</summary>
     private readonly ModalHost modal = new(), dialogs = new();
@@ -32,6 +33,9 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly SharedTabPainter painter;
     private string badges = "";
     private readonly Border zoomBar, banner, revealHandle;
+    private readonly LearnOffer offer = new();
+    private readonly Spotlight spotlight = new();
+    private Button? addButton;
     private readonly StackPanel corner = Ui.Column(10);
     private readonly TextBlock zoomLabel = Ui.Text("100%", 12, 500, Ui.Secondary);
     private readonly DispatcherTimer bannerTimer = new() { Interval = TimeSpan.FromSeconds(2.5) }, hideTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
@@ -39,9 +43,10 @@ public sealed class MainWindow : Window, IAutomationHost
     private WindowState stateBeforeLive;
     private readonly HashSet<Key> heldKeys = [];
     private readonly IMidiPorts midi;
-    private bool addMenuOpen, closing, busy, fitPending;
+    private bool addMenuOpen, closing, busy, fitPending, offerIsForAutomation;
 
     public DashboardSession Session { get; } = new();
+    internal IReadOnlyList<Command> Commands => commands;
     public ModuleContext Modules { get; }
     public bool IsHomeShown { get; private set; }
 
@@ -52,7 +57,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         Modules.Online ??= new Online(Modules.Gear.Connections);
-        midi = Modules.NetworkMidi = new(Modules.Midi ?? new WindowsMidiPorts(), new(Modules.LinkStore.DeviceName, Modules.FindNetworkMidi), settings);
+        midi = Modules.NetworkMidi = new(Modules.Midi ?? new WindowsMidiPorts(), Modules.NetworkMidiSession ?? new(Modules.LinkStore.DeviceName), settings);
         var output = Modules.Output ?? new AutomationOutput(midi);
         Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear, values: new(Modules.ValuesPath));
         Modules.Automations.HearWords(Modules.Transcripts);
@@ -70,6 +75,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.SaveText = SaveText;
         Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        health = new(Modules, () => Session.IsOpen);
         var values = Modules.Values.Store;
         Modules.Link.Variables.Here = () => values.Values.Select(v => v.ForOthers());
         Modules.Link.Variables.Changed += values.LinkedChanged;
@@ -81,6 +87,8 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.SharedPicture, Modules.SharedFiles, Modules.Link.PersonPhoto) = (files.Copy, files, Modules.People.Named);
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
         Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
+        Modules.Automations.Runtime.Notices = Modules.Link.Notify;
+        Modules.Link.NoticeCame += (notice, from) => ((IAutomationHost)this).Notify(notice.Title.Length > 0 || notice.Message.Length > 0 ? notice.Title : from, notice.Message, notice.Seconds);
         Modules.Batteries = new(Modules.Gear, Session, Modules.Automations.Runtime, () => Modules.Link.DeviceId, (title, message) => Say(title, message, 6));
         Modules.Link.Batteries = Modules.Batteries.Names;
         Modules.Batteries.Names.Start();
@@ -103,12 +111,12 @@ public sealed class MainWindow : Window, IAutomationHost
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
-        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu, EditGroup)
+        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu, EditGroup, health.Center)
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing, Modules.Runner, ShowAutomation),
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing, Modules.Runner, ShowAutomation, health.Center),
             () => new(sidebar!.IsVisible, inspector.IsVisible, automation.IsVisible), Modules.Automations)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
@@ -128,7 +136,7 @@ public sealed class MainWindow : Window, IAutomationHost
         revealHandle.PointerEntered += (_, _) => RevealToolbar();
         revealHandle.PointerPressed += (_, _) => RevealToolbar();
 
-        Content = new Panel { Children = { painter.Host, new ThemeVariantScope { RequestedThemeVariant = ThemeVariant.Dark, Child = new Panel { Children = { canvas, automation } } }, automationControls, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
+        Content = new Panel { Children = { painter.Host, new ThemeVariantScope { RequestedThemeVariant = ThemeVariant.Dark, Child = new Panel { Children = { canvas, automation } } }, automationControls, zoomBar, corner, sidebar, offer, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, spotlight, modal, dialogs } };
 
         canvas.OpenInspector += () => ShowInspector(true);
         canvas.TileMenuRequested += () => TileMenu(canvas);
@@ -240,7 +248,9 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Snap to Grid", Icons.Grid, () => Toggle(s => s.SnapToGrid = !s.SnapToGrid), Key_(Key.OemQuotes, shift), null, () => settings.SnapToGrid),
             new("Show Grid", Icons.Grid, () => Toggle(s => s.ShowGrid = !s.ShowGrid), Key_(Key.OemQuotes), null, () => settings.ShowGrid),
             new("Show Guides", Icons.GuideV, () => Toggle(s => s.ShowGuides = !s.ShowGuides), Key_(Key.OemSemicolon), null, () => settings.ShowGuides),
-            new("Settings…", Icons.Gear, OpenSettings, Key_(Key.OemComma)) { StartsGroup = true },
+            // From Automation, on its lesson. Elsewhere, on the first one that wasn't watched.
+            new("Learn Relay…", Icons.Graduation, () => OpenLearn(automation!.IsVisible ? "automation-basics" : null), null, () => !Session.IsLive) { StartsGroup = true, Keywords = "help tutorial lessons" },
+            new("Settings…", Icons.Gear, OpenSettings, Key_(Key.OemComma)),
         ];
     }
 
@@ -282,7 +292,7 @@ public sealed class MainWindow : Window, IAutomationHost
             e.Handled = Escape();
             return;
         }
-        if (modal.IsOpen || dialogs.IsOpen) return;
+        if (modal.IsOpen || dialogs.IsOpen || spotlight.IsVisible) return;
         bool typing = FocusManager?.GetFocusedElement() is TextBox;
         // A Keystroke Trigger fires without taking the key from what else uses it, as on the Mac.
         if (KeyName(e.Key) is { } name) Modules.Automations.Runtime.Key(name, Held(e.KeyModifiers), isRepeat, typing);
@@ -336,6 +346,7 @@ public sealed class MainWindow : Window, IAutomationHost
         if (dialogs.Dismiss() || dialogs.IsOpen) return true;
         if (modal.Dismiss()) return true;
         if (modal.IsOpen) return true;
+        if (spotlight.Close()) return true;
         if (automation.IsVisible && automation.Escape()) return true;
         if (canvas.CancelDrag()) return true;
         if (addMenuOpen)
@@ -577,6 +588,62 @@ public sealed class MainWindow : Window, IAutomationHost
         UpdateChrome();
         if (show) automation.Focus();
         else canvas.Focus();
+        if (show && !settings.HasOfferedAutomationLesson)
+        {
+            settings.HasOfferedAutomationLesson = true;
+            settings.Save();
+            Offer(true, 0.35);
+        }
+    }
+
+    // Learn Relay
+
+    /// <summary>Opens Learn Relay on this lesson, or on the first one that wasn't watched.</summary>
+    public void OpenLearn(string? lesson)
+    {
+        offer.Hide();
+        spotlight.Close();
+        IsHomeShown = false;
+        modal.Show(new LearnView(settings, lesson, Session.IsOpen, PointOut, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+    }
+
+    private void PointOut(LearnLesson lesson)
+    {
+        modal.Close();
+        switch (lesson.ShowMe)
+        {
+            case ShowMe.Settings page: OpenSettings(page.Page); break;
+            case ShowMe.Variables: OpenVariables(null); break;
+            case ShowMe.Spotlight point:
+                if (Session.IsLive) ToggleLive();
+                ShowAutomation(false);
+                addMenuOpen = false;
+                BuildCorner();
+                spotlight.Show(() => point.Target == LearnTarget.AddButton ? addButton : toolbar.Find(point.Target), point.Title, point.Message, () => OpenLearn(lesson.Id));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Offers a lesson in a small card once: with someone's first dashboard, and the first time they open Automation.
+    /// It leaves the canvas usable, and waits a moment so what was open can go away first.
+    /// </summary>
+    private void Offer(bool forAutomation, double seconds) => DispatcherTimer.RunOnce(() =>
+    {
+        if (!Session.IsOpen || modal.IsOpen || spotlight.IsVisible || closing) return;
+        if (forAutomation) offer.Show(NodeIcons.Branch, "This is Automation", "Wire triggers to actions so Relay does things for you during a service.",
+            ("Watch the Lesson", () => OpenLearn("automation-basics")), null);
+        else offer.Show(Icons.Graduation, "New to Relay?", "Short lessons with clips of the app show how tiles, Live Mode and automation fit together.",
+            ("Learn Relay", () => OpenLearn(null)), ("Set Up with Wizard", ShowSetup));
+        offerIsForAutomation = forAutomation;
+        PlaceOffer();
+    }, TimeSpan.FromSeconds(seconds));
+
+    /// <summary>Beside the sidebar, and out of the way in Live Mode. The one about Automation shows only there.</summary>
+    private void PlaceOffer()
+    {
+        offer.IsVisible = offer.IsOffering && Session.IsOpen && !Session.IsLive && (!offerIsForAutomation || automation.IsVisible);
+        offer.Margin = new(sidebar.IsVisible ? sidebar.Width + 34 : 20, 0, 20, 20);
     }
 
     private void AddNode(PendingLink? link, Point at) => modal.Show(new AddNodePanel(settings, link, kind =>
@@ -650,6 +717,7 @@ public sealed class MainWindow : Window, IAutomationHost
         zoomBar.Margin = new(0, 0, bar, 14);
         corner.Margin = new(0, 0, 36 + bar, 36);
         automationControls.Margin = new(0, 0, bar, 62);
+        PlaceOffer();
         toolbar.Refresh();
     }
 
@@ -688,6 +756,7 @@ public sealed class MainWindow : Window, IAutomationHost
         }
         automationControls.Refresh();
         BuildCorner();
+        PlaceOffer();
     }
 
     private void BuildCorner()
@@ -744,6 +813,7 @@ public sealed class MainWindow : Window, IAutomationHost
             BuildCorner();
         }, new SolidColorBrush(Color.FromArgb(0xF0, 0x3A, 0x3A, 0x3D)));
         add.IsEnabled = Session.CanEdit;
+        addButton = add;
         bottom.Children.Add(add);
         corner.Children.Add(bottom);
     }
@@ -904,6 +974,10 @@ public sealed class MainWindow : Window, IAutomationHost
         ShowAutomation(false);
         canvas.Fit();
         canvas.Focus();
+        if (settings.HasOfferedLessons) return;
+        settings.HasOfferedLessons = true;
+        settings.Save();
+        Offer(false, 0.6);
     }
 
     private async void OpenDialog()
@@ -996,6 +1070,7 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        health.Dispose();
         Modules.Values.Dispose();
         Modules.Batteries.Dispose();
         Modules.TimecodeShare?.Dispose();

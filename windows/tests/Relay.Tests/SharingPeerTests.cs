@@ -190,6 +190,38 @@ public class SharingPeerTests
     }
 
     [AvaloniaFact]
+    public async Task A_notice_shows_on_the_linked_computers_it_is_for()
+    {
+        var network = new TestNetwork();
+        using var pc = new TestComputer(network, "Booth");
+        using var stage = new TestComputer(network, "Stage");
+        using var lobby = new TestComputer(network, "Lobby");
+        await Until(() => pc.Link.Nearby.Count == 2, "found");
+        List<string> seen = [];
+        foreach (var computer in new[] { stage, lobby }) computer.Link.NoticeCame += (n, from) => seen.Add($"{computer.Link.DeviceName}: {n.Title} | {n.Message} | {n.Seconds} from {from}");
+
+        Assert.Equal("No linked computer is on the network.", (await pc.Link.Notify(new("Doors", "Open"))).Failure);
+        await LinkUp(pc, stage);
+        Assert.Equal((null, "Shown on Stage"), await pc.Link.Notify(new("Doors", "Two\nlines", 99)));
+        Assert.Equal(["Stage: Doors | Two lines | 30 from Booth"], seen);
+        await LinkUp(pc, lobby);
+        seen.Clear();
+        Assert.Equal((null, "Shown on 2 computers. This PC doesn’t share with web browsers."), await pc.Link.Notify(new("Doors", "Open", Target: LanNotice.Everyone)));
+        Assert.Equal(2, seen.Count);
+        // By its id, or by the name an older Mac saved.
+        foreach (string peer in new[] { lobby.Id, "lobby" }) Assert.Equal((null, "Shown on Lobby"), await pc.Link.Notify(new("A", "", 5, LanNotice.One, peer)));
+        Assert.Equal(2, seen.Count(s => s == "Lobby: A |  | 5 from Booth"));
+
+        Assert.Equal("That computer isn’t on the network.", (await pc.Link.Notify(new("A", "", 5, LanNotice.One, "gone"))).Failure);
+        Assert.Equal("Choose which computer to notify.", (await pc.Link.Notify(new("A", "", 5, LanNotice.One))).Failure);
+        Assert.Equal("This PC doesn’t share with web browsers.", (await pc.Link.Notify(new("A", "", 5, LanNotice.Browsers))).Failure);
+        stage.Link.Dispose();
+        Assert.Contains("Stage", (await pc.Link.Notify(new("A", "", 5, LanNotice.One, stage.Id))).Failure);
+        pc.Link.SetOn(false);
+        Assert.Equal("Linked Computers is turned off in Settings.", (await pc.Link.Notify(new("A", ""))).Failure);
+    }
+
+    [AvaloniaFact]
     public async Task Edits_go_both_ways_and_edits_at_once_are_combined()
     {
         var network = new TestNetwork();

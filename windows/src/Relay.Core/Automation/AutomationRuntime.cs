@@ -73,6 +73,9 @@ public sealed class AutomationRuntime
     public Func<DateTime> Now { get; init; } = () => DateTime.Now;
     public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
 
+    /// <summary>The snapshot names typed for each console.</summary>
+    public SnapshotEdits Snapshots { get; } = new();
+
     /// <summary>The “When Not Live” setting: sends wait until Live Mode is on.</summary>
     public bool HoldsWhenNotLive { get; set; } = true;
 
@@ -88,6 +91,9 @@ public sealed class AutomationRuntime
     /// <summary>ProPresenter, Resolume, KLANG and the music players. Null when there are none to send to.</summary>
     public IAutomationGear? Equipment { get; set; }
 
+    /// <summary>Shows a notice on linked computers. Null when there's no sharing to send it with.</summary>
+    public Func<LanNotice, Task<(string? Failure, string Detail)>>? Notices { get; set; }
+
     public bool IsHeld { get; private set; }
 
     /// <summary>Hold went on or off.</summary>
@@ -98,6 +104,9 @@ public sealed class AutomationRuntime
 
     /// <summary>A node's status, count or last result changed. The argument is the node.</summary>
     public event Action<string>? NodeChanged;
+
+    /// <summary>A node couldn't do what it's for: the node, what kind of send it was, and why.</summary>
+    public event Action<string, string, string>? SendFailed;
 
     public NodeStatus? Status(string id) => statuses.GetValueOrDefault(id);
     public (int Count, DateTime Last)? Fires(string id) => fires.TryGetValue(id, out var f) ? f : null;
@@ -112,7 +121,13 @@ public sealed class AutomationRuntime
     {
         statuses[id] = new(run, detail, Now());
         NodeChanged?.Invoke(id);
+        if (run == NodeRun.Failed) SendFailed?.Invoke(id, SourceName(BoardOf(id)?.Graph.Nodes[id].Kind.Key), detail);
     }
+
+    private static string SourceName(string? key) => key switch
+    {
+        ConsoleNode.Key => "Console action", "action.sendAllConsoles" => "Console send", "action.proPresenterTrigger" => "ProPresenter", "action.appControl" => "App control", LightAction.Key => "Smart light", _ => "Action",
+    };
 
     private SharedValueStore Values => Sources.Values;
     private readonly ValueTriggers valueTriggers = new();
@@ -145,6 +160,7 @@ public sealed class AutomationRuntime
         foreach (var table in new System.Collections.IDictionary[] { statuses, fires, conditions, lastFire, lastMatch, heardHere, passedHere, words, passedWords }) table.Clear();
         atTime.Clear();
         beforeSandbox.Clear();
+        Snapshots.Clear();
         wasLive = false;
         shownTab = session.Tab?.Id;
         if (!session.IsOpen) return;
@@ -732,7 +748,7 @@ public sealed class AutomationRuntime
         // Checked again here, so turning Sandbox Mode on stops an automation that's already running.
         if ((flow.IsSandboxed || sandbox.IsOn) && !StaysHere(key))
         {
-            string text = send?.Text ?? (IsGear(key) ? Equipment?.Describe(key, settings) ?? "" : Choices.Name(Choices.AppCommands, command));
+            string text = send?.Text ?? (key == LanNotice.Key ? LanNotice.From(settings, Values.Render).Describe() : IsGear(key) ? Equipment?.Describe(key, settings) ?? "" : Choices.Name(Choices.AppCommands, command));
             sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
             Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
             // No light answers, so go on as if it did what it was told.
@@ -778,6 +794,11 @@ public sealed class AutomationRuntime
             case "action.appControl":
                 Finished(node, RunCommand(command), "");
                 break;
+            case LanNotice.Key:
+                Report(node.Id, NodeRun.Sending);
+                var (unseen, seen) = Notices is null ? ("Linked Computers is turned off in Settings.", "") : await Notices(LanNotice.From(settings, Values.Render));
+                Finished(node, unseen, seen);
+                break;
             default:
                 Report(node.Id, NodeRun.Sending);
                 var (failure, detail) = send is not null ? await Send(send) : Equipment is not null ? await Equipment.Send(key, settings) : ("There’s nothing to send this to.", "");
@@ -791,7 +812,7 @@ public sealed class AutomationRuntime
     private JsonObject Filled(GraphNode node, Flow flow, string? source, string? part)
     {
         var settings = flow.Graph.Settings(node);
-        if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections());
+        if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections(), Snapshots);
         if (node.Kind.Key == LightAction.Key) return LightAction.WithInput(settings, LinkedTexts(flow.Graph, node).FirstOrDefault(t => t.Trim().Length > 0));
         if (node.Kind.Key == CompanionAction.Key) return WithText(settings, "variableValue");
         if (node.Kind.Key is not (WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key)) return settings;
@@ -828,7 +849,7 @@ public sealed class AutomationRuntime
         var linked = flow.Graph.Links.Where(l => l.IsEnabled).Select(flow.Graph.ToNode).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var asks = flow.Graph.Nodes.Values.Where(n => n.Kind.Key == ConsoleNode.Key && linked.Contains(n.Id))
             .OrderBy(n => positions.GetValueOrDefault(n.Id).Y).ThenBy(n => positions.GetValueOrDefault(n.Id).X).ThenBy(n => n.Id, StringComparer.Ordinal)
-            .Select(n => ConsoleNode.AskNames(flow.Graph, n, from => Sources.TabOf(flow.TabId, from), Sources.Connections(), names, snapshots))
+            .Select(n => ConsoleNode.AskNames(flow.Graph, n, from => Sources.TabOf(flow.TabId, from), Sources.Connections(), names, snapshots, Snapshots))
             .Where(a => a.Str("deviceId") is not null).DistinctBy(a => a.Str("deviceId")!.ToUpperInvariant()).ToList();
         string? problem = !names && !snapshots ? "Turn on Assignments or Snapshots first." : asks.Count == 0 ? "No console is linked on this board." : null;
         // One that has nothing to take is passed over, as long as another has something.

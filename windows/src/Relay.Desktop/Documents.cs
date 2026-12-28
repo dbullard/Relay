@@ -114,11 +114,11 @@ public sealed class Documents
         byte[] data = Read(source) ?? throw new IOException("That document couldn't be opened.");
         switch (Path.GetExtension(source).ToLowerInvariant())
         {
-            case ".docx" or ".docm":
+            case ".docx" or ".docm" or ".doc":
                 try { data = await WordPages.Pdf(data); }
+                catch (InvalidDataException e) when (e.InnerException is NotSupportedException && data is [0xD0, 0xCF, ..]) { throw new IOException("Relay can't open documents made before Word 97. Save it as .docx or PDF in Word first."); }
                 catch (InvalidDataException) { throw new IOException("Relay can't open that Word document. If it has a password, take it off, or save it as a PDF."); }
                 break;
-            case ".doc": throw new IOException("Relay can't open older Word documents (.doc). Save it as .docx or PDF in Word first.");
         }
         if (Pdf.Pages(data) is not { } count) throw new IOException("That document isn't a PDF Relay can open. Save it as a PDF without a password first.");
         Directory.CreateDirectory(folder);

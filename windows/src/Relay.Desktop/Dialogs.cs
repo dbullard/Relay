@@ -228,7 +228,8 @@ public sealed class ModalHost : Panel
         }
         void Refresh(string query)
         {
-            shown = ready.Where(c => c.ShownTitle.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+            shown = ready.Where(c => c.ShownTitle.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)
+                || c.Keywords.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
             at = Math.Clamp(at, 0, Math.Max(0, shown.Count - 1));
             list.Children.Clear();
             for (int i = 0; i < shown.Count; i++)

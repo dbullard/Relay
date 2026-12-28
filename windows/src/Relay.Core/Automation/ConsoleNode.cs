@@ -59,24 +59,29 @@ public static class ConsoleNode
     /// <summary>Everything a send needs from the board, so the board can change while it waits.</summary>
     /// <param name="source">The node that set it off, for the names and snapshots that follow one. Null for a press of Run or Test.</param>
     /// <param name="part">What a press asked for: "actions", "names" or "snapshots". Run sends the actions, or what's linked when there are none.</param>
-    public static JsonObject Ask(AutomationGraph graph, GraphNode node, string? source, string? part, Func<GraphNode, TabModel?> tabOf, Connections? connections)
+    public static JsonObject Ask(AutomationGraph graph, GraphNode node, string? source, string? part, Func<GraphNode, TabModel?> tabOf, Connections? connections, SnapshotEdits? edits = null)
     {
         var config = graph.Settings(node);
         bool Follows(string key) => source is not null && Json.SameId(config.Str(key), source);
         var tables = new[] { Standard, Qu, Digico, DigicoMidi }.Where(t => List(graph, t, node.Id).Count > 0).ToList();
         bool isRun = source is null && part is null;
         var ask = AskNames(graph, node, tabOf, connections, part == "names" || Follows("assignmentsTriggerNodeId") || isRun && tables.Count == 0 && Linked(graph, node, People.Node),
-            part == "snapshots" || Follows("snapshotsTriggerNodeId") || isRun && tables.Count == 0 && Linked(graph, node, People.Plan));
+            part == "snapshots" || Follows("snapshotsTriggerNodeId") || isRun && tables.Count == 0 && Linked(graph, node, People.Plan), edits);
         if (part is null or "actions")
             foreach (string table in tables) ask[table] = graph.Part(table, node.Id)!.DeepClone();
         return ask;
     }
 
-    public static JsonObject AskNames(AutomationGraph graph, GraphNode node, Func<GraphNode, TabModel?> tabOf, Connections? connections, bool names, bool snapshots)
+    public static JsonObject AskNames(AutomationGraph graph, GraphNode node, Func<GraphNode, TabModel?> tabOf, Connections? connections, bool names, bool snapshots, SnapshotEdits? edits = null)
     {
         var ask = new JsonObject { ["deviceId"] = Device(graph, node, connections) };
         if (names) ask["people"] = new JsonArray([.. Members(graph, node, tabOf).Select(m => (JsonNode)m.Label)]);
-        if (snapshots) ask["titles"] = new JsonArray([.. Titles(graph, node, tabOf).Select(t => (JsonNode)t)]);
+        if (snapshots)
+        {
+            var items = PlanItems(graph, node, tabOf);
+            ask["titles"] = new JsonArray([.. items.Select(i => (JsonNode)i.Title)]);
+            if (ask.Str("deviceId") is { } device) edits?.Fill(ask, device, items);
+        }
         return ask;
     }
 
@@ -94,8 +99,11 @@ public static class ConsoleNode
         ? [.. Into(graph, node, People.Node).SelectMany(n => People.Of(graph, n, tabOf(n))).DistinctBy(m => m.Label).Take(180)] : People.Scheduled(tabOf(node));
 
     /// <summary>The items of the plan linked to a node. None without a link.</summary>
-    public static IReadOnlyList<string> Titles(AutomationGraph graph, GraphNode node, Func<GraphNode, TabModel?> tabOf) =>
-        Into(graph, node, People.Plan).FirstOrDefault() is { } plan ? People.Titles(tabOf(plan)) : [];
+    public static IReadOnlyList<string> Titles(AutomationGraph graph, GraphNode node, Func<GraphNode, TabModel?> tabOf) => [.. PlanItems(graph, node, tabOf).Select(i => i.Title)];
+
+    /// <summary>The same, with the key each song is in.</summary>
+    public static IReadOnlyList<(string Title, string Key)> PlanItems(AutomationGraph graph, GraphNode node, Func<GraphNode, TabModel?> tabOf) =>
+        Into(graph, node, People.Plan).FirstOrDefault() is { } plan ? People.Items(tabOf(plan)) : [];
 
     // Names and snapshots
 
@@ -112,12 +120,14 @@ public static class ConsoleNode
     }
 
     /// <summary>The snapshots a plan makes on a console. They start after the ones it's said to have already.</summary>
-    public static IReadOnlyList<(int Index, string Name)> SnapshotNames(DeviceProfile device, IEnumerable<string> titles)
+    /// <param name="keys">The key of each song, to end its name with. It comes after shortening, so it's never cut.</param>
+    /// <param name="typed">The names typed on the node, which go as they are. Empty ones follow the plan.</param>
+    public static IReadOnlyList<(int Index, string Name)> SnapshotNames(DeviceProfile device, IEnumerable<string> titles, IReadOnlyList<string>? keys = null, IReadOnlyList<string>? typed = null)
     {
         var names = titles.Select(t => device.Json.Str("consoleSnapshotNameCasing") switch { "upper" => t.ToUpper(CultureInfo.CurrentCulture), "lower" => t.ToLower(CultureInfo.CurrentCulture), _ => Member.Capitalized(t) }).ToList();
         IReadOnlyList<string> shown = device.Json.Bool("consoleSnapshotShortenEnabled") == true ? NameShortener.Unique(names, Math.Max(6, device.Json.Int("consoleSnapshotShortenLimit") ?? 12)) : names;
         int first = device.Json.Bool("consoleExistingSnapshots") == true ? Math.Max(0, device.Json.Int("consoleExistingSnapshotCount") ?? 0) : 0;
-        return [.. shown.Select((name, i) => (first + i, name))];
+        return [.. shown.Select((name, i) => (first + i, typed?.ElementAtOrDefault(i) is { Length: > 0 } own ? own : name + SnapshotEdits.Suffix(keys?.ElementAtOrDefault(i) ?? "")))];
     }
 
     /// <summary>An X32 numbers cues 1.0.1 to 1.0.9, then 1.1.</summary>
@@ -175,7 +185,7 @@ public static class ConsoleNode
             commands.AddRange(named.Select(n => new ConsoleCommand.ChannelName(n.Item1, n.Item2)));
         }
         if (abilities.Stores && ask.Arr("titles") is { } titles)
-            foreach (var (index, name) in SnapshotNames(device, Strings(titles)))
+            foreach (var (index, name) in SnapshotNames(device, Strings(titles), InRows(ask, "snapshotKeys"), InRows(ask, "snapshotNames")))
                 commands.AddRange(device.Model?.Id switch
                 {
                     "DiGiCo" => [new ConsoleCommand.NewSnapshot(index), new ConsoleCommand.SnapshotName(index, name)],
@@ -205,6 +215,9 @@ public static class ConsoleNode
         if (ask.ContainsKey("titles")) return Refuse(abilities.Stores ? "No plan is linked to this console, or it has no items yet" : $"{abilities.Name} doesn’t take snapshots from a plan");
         return Refuse("No actions configured on this node");
     }
+
+    /// <summary>One text for each of the plan's items, empty ones included, or null when nothing was asked.</summary>
+    public static IReadOnlyList<string>? InRows(JsonObject ask, string key) => ask.Arr(key) is { } list ? [.. list.Select(v => v is JsonValue text && text.TryGetValue(out string? s) ? s : "")] : null;
 
     private static IEnumerable<string> Strings(JsonArray list) => list.OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : "").Where(s => s.Length > 0);
 

@@ -69,11 +69,11 @@ public sealed partial class NodeForm
         var actions = ConsoleNode.List(graph, table, node.Id);
         int moves = table == ConsoleNode.Digico ? ConsoleNode.List(graph, ConsoleNode.DigicoMidi, node.Id).Count : 0;
         var members = abilities.Names && ConsoleNode.Linked(graph, node, People.Node) ? ConsoleNode.Members(graph, node, TabFor) : null;
-        var titles = abilities.Stores && ConsoleNode.Linked(graph, node, People.Plan) ? ConsoleNode.Titles(graph, node, TabFor) : null;
+        var items = abilities.Stores && ConsoleNode.Linked(graph, node, People.Plan) ? ConsoleNode.PlanItems(graph, node, TabFor) : null;
 
         List<(string, string, string)> sections = [("actions", $"Actions {actions.Count + moves}", "")];
         if (members is not null) sections.Add(("names", $"Assignments {members.Count}", ""));
-        if (titles is not null) sections.Add(("snapshots", $"Snapshots {titles.Count}", ""));
+        if (items is not null) sections.Add(("snapshots", $"Snapshots {items.Count}", ""));
         string shown = view.Sections.GetValueOrDefault(node.Id) is { } last && sections.Any(s => s.Item1 == last) ? last : "actions";
         var tabs = sections.Count == 1 ? null : OnBlack.Segments(sections, shown, v =>
         {
@@ -83,7 +83,7 @@ public sealed partial class NodeForm
         if (tabs is not null) tabs.HorizontalAlignment = HorizontalAlignment.Left;
         return Rows(picker, device.Model is null ? Note("Pick this console’s model in Settings › External Devices.", NodeCard.Orange) : null,
             refused.Count == 0 ? null : Note($"{string.Join(" and ", refused)} {(refused.Count == 1 ? "is" : "are")} linked but this console does not support the data sent. Remove the link to clear this warning.", NodeCard.Orange),
-            tabs, shown switch { "names" => Assignments(device, members!), "snapshots" => Snapshots(device, titles!), _ => ConsoleActions(device, table, actions) });
+            tabs, shown switch { "names" => Assignments(device, members!), "snapshots" => Snapshots(device, items!), _ => ConsoleActions(device, table, actions) });
     }
 
     private Button TestButton(string text, string part, bool enabled, string what, DeviceProfile device)
@@ -373,35 +373,68 @@ public sealed partial class NodeForm
         return new Border { Child = column, Padding = new(10), CornerRadius = new(8), Background = OnBlack.Fill };
     }
 
-    private Control Snapshots(DeviceProfile device, IReadOnlyList<string> titles)
+    private static TextBlock Middle(TextBlock text)
     {
+        text.VerticalAlignment = VerticalAlignment.Center;
+        return text;
+    }
+
+    private Control Snapshots(DeviceProfile device, IReadOnlyList<(string Title, string Key)> items)
+    {
+        var edits = view.Runtime.Snapshots;
+        var ask = new JsonObject();
+        edits.Fill(ask, device.Id, items);
         bool isX32 = device.Model?.Id is "Behringer_X32" or "Midas_M32";
-        var names = ConsoleNode.SnapshotNames(device, titles);
+        IReadOnlyList<(int Index, string Name)> Names(bool typed) =>
+            ConsoleNode.SnapshotNames(device, items.Select(i => i.Title), ConsoleNode.InRows(ask, "snapshotKeys"), typed ? ConsoleNode.InRows(ask, "snapshotNames") : null);
+        var (names, plain) = (Names(true), Names(false));
+        void Format(Action<JsonObject> change)
+        {
+            change(device.Json);
+            edits.Reformat(device, items);
+            EditDevice(device, _ => { });
+        }
+        void Reset()
+        {
+            edits.Reset(device.Id);
+            view.RebuildCard(node.Id);
+        }
         var column = Rows(Heading("Snapshots", OnBlack.Plain("Settings", () => Toggle("-snapshots")), TestButton("Test", "snapshots", names.Count > 0, "snapshot names", device)),
             Wide("Send when", Follows("snapshotsTriggerNodeId", "Send snapshots when")));
         if (view.OpenRows.Contains(node.Id + "-snapshots"))
         {
             bool shortens = device.Json.Bool("consoleSnapshotShortenEnabled") == true;
             var most = PlainNumber(OnBlack, "Max Length", device.Json.Int("consoleSnapshotShortenLimit") ?? 12, 6, 32, true, _ => { });
-            most.LostFocus += (_, _) => { if (int.TryParse(most.Text, out int n) && n != (device.Json.Int("consoleSnapshotShortenLimit") ?? 12)) EditDevice(device, j => j["consoleSnapshotShortenLimit"] = n); };
+            most.LostFocus += (_, _) => { if (int.TryParse(most.Text, out int n) && n != (device.Json.Int("consoleSnapshotShortenLimit") ?? 12)) Format(j => j["consoleSnapshotShortenLimit"] = n); };
             column.Children.Add(new Border
             {
                 Padding = new(10), CornerRadius = new(8), Background = OnBlack.Fill,
-                Child = Rows(Wide("Casing", Pick("Snapshot casing", [("title", "Title Case"), ("upper", "ALL CAPS")], device.Json.Str("consoleSnapshotNameCasing") == "upper" ? "upper" : "title", v => EditDevice(device, j => j["consoleSnapshotNameCasing"] = v))),
-                    OnBlack.Split(OnBlack.Text("Smart shorten", 12), OnBlack.Switch("Smart shorten", shortens, on => EditDevice(device, j => j["consoleSnapshotShortenEnabled"] = on))),
-                    shortens ? Wide("Max Length", Left(most)) : null),
+                Child = Rows(Wide("Casing", Pick("Snapshot casing", [("title", "Title Case"), ("upper", "ALL CAPS")], device.Json.Str("consoleSnapshotNameCasing") == "upper" ? "upper" : "title", v => Format(j => j["consoleSnapshotNameCasing"] = v))),
+                    OnBlack.Split(OnBlack.Text("Smart shorten", 12), OnBlack.Switch("Smart shorten", shortens, on =>
+                    {
+                        // Turning it off goes back to the plan's full names, since typed ones may have been cut.
+                        if (!on) edits.Reset(device.Id);
+                        Format(j => j["consoleSnapshotShortenEnabled"] = on);
+                    })),
+                    items.Count == 0 ? null : OnBlack.Split(OnBlack.Text("Append key", 12), OnBlack.Switch("Append key", edits.AppendsKey(device.Id), on =>
+                    {
+                        edits.AppendKey(device, items, on);
+                        view.RebuildCard(node.Id);
+                    })),
+                    shortens ? Wide("Max Length", Left(most)) : null,
+                    items.Count == 0 ? null : Left(OnBlack.Plain("Reset from Rundown", Reset))),
             });
         }
         if (names.Count == 0) column.Children.Add(Note("This plan has no items yet. Choose a plan in Tab Settings, and Relay makes a snapshot for each of its items."));
         else if (names[0].Index > 0) column.Children.Add(Note($"Offset: starting at #{names[0].Index}."));
         foreach (var ((index, name), i) in names.Take(MostRows).Select((n, i) => (n, i)))
         {
-            var words = OnBlack.Text(name, 12);
-            words.TextTrimming = TextTrimming.CharacterEllipsis;
+            var words = OnBlack.Field($"Name of snapshot {i + 1}", name, text => edits.Rename(device.Id, items, i, text == plain[i].Name ? "" : text), plain[i].Name);
+            words.LostFocus += (_, _) => { if (string.IsNullOrWhiteSpace(words.Text)) words.Text = plain[i].Name; };
             Grid.SetColumn(words, 2);
             var target = OnBlack.Text(isX32 ? ConsoleNode.CueNumber(index) : $"#{index}", 11.5, 400, OnBlack.Secondary);
             Grid.SetColumn(target, 1);
-            column.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("32,56,*"), Children = { OnBlack.Text($"{i + 1}", 11.5, 400, OnBlack.Tertiary), target, words } });
+            column.Children.Add(new Grid { ColumnDefinitions = new ColumnDefinitions("32,56,*"), Children = { Middle(OnBlack.Text($"{i + 1}", 11.5, 400, OnBlack.Tertiary)), Middle(target), words } });
         }
         if (names.Count > MostRows) column.Children.Add(Note($"+ {names.Count - MostRows} more"));
         return column;

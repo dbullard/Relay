@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Relay.Core;
+using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
@@ -21,6 +22,8 @@ public sealed record Command(
     public string? MenuTitle { get; init; }
     /// <summary>A title that depends on the selection, such as "Delete 3 Tiles".</summary>
     public Func<string>? Label { get; init; }
+    /// <summary>Other words the command palette finds it by.</summary>
+    public string Keywords { get; init; } = "";
     public string ShownTitle => Label?.Invoke() ?? Title;
     public bool CanRun => Enabled?.Invoke() ?? true;
 
@@ -65,20 +68,26 @@ public sealed class Toolbar : UserControl
 {
     public sealed record State(bool SidebarOpen, bool InspectorOpen, bool AutomationShown);
     public sealed record Actions(
-        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, SharingUi Sharing, AutomationRunner Runner, Action<bool> ShowAutomation);
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, SharingUi Sharing, AutomationRunner Runner, Action<bool> ShowAutomation, HealthCenter Health);
 
     private readonly DashboardSession session;
     private readonly IReadOnlyList<Command> commands;
     private readonly Actions actions;
     private readonly Func<State> state;
     private readonly Automations automations;
+    private readonly HealthPill health;
+    private readonly Dictionary<LearnTarget, Control> targets = [];
 
     public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state, Automations automations)
     {
         (this.session, this.commands, this.actions, this.state, this.automations) = (session, commands, actions, state, automations);
+        health = new(actions.Health);
         session.Changed += _ => Refresh();
         Refresh();
     }
+
+    /// <summary>A control that Learn Relay can point at. Each redraw of the toolbar makes new ones.</summary>
+    public Control? Find(LearnTarget target) => targets.GetValueOrDefault(target);
 
     public void Refresh()
     {
@@ -124,9 +133,14 @@ public sealed class Toolbar : UserControl
 
         var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
             modes, Ui.Divider(true), undo, redo);
-        var right = Ui.Row(8, newTab, actions.Sharing.OtherComputersButton(), AutomationControls.PauseButton(automations), live, more,
-            Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen));
+        var inspector = Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen);
+        var right = Ui.Row(8, newTab, actions.Sharing.OtherComputersButton(), AutomationControls.PauseButton(automations), live, more, inspector);
+        (targets[LearnTarget.Views], targets[LearnTarget.Tabs], targets[LearnTarget.LiveMode], targets[LearnTarget.InspectorButton]) = (modes, tabs, live, inspector);
         if (RunnerBadge.For(actions.Runner, session.IsLive) is { } badge) right.Children.Insert(right.Children.IndexOf(live), badge);
+        (health.Parent as Panel)?.Children.Remove(health);
+        // For light or dark, which may have changed.
+        health.Refresh();
+        right.Children.Insert(right.Children.IndexOf(live), health);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 8), Children = { left, strip, right } };
         Grid.SetColumn(strip, 1);
         Grid.SetColumn(right, 2);

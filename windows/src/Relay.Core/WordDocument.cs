@@ -33,7 +33,7 @@ public sealed record WordCell(IReadOnlyList<WordBlock> Blocks, int Span, string?
 public sealed record WordTable(IReadOnlyList<double> Columns, IReadOnlyList<IReadOnlyList<WordCell>> Rows) : WordBlock;
 
 /// <summary>
-/// What a Word document (.docx) says, for Relay to draw: text and its formatting, lists, tables and pictures.
+/// What a Word document (.docx, or .doc from Word 97 on) says, for Relay to draw: text and its formatting, lists, tables and pictures.
 /// Headers, footers, notes and text boxes are left out, as the Mac leaves them out.
 /// </summary>
 public sealed record WordDocument(double Width, double Height, double Left, double Top, double Right, double Bottom, IReadOnlyList<WordBlock> Blocks)
@@ -43,10 +43,12 @@ public sealed record WordDocument(double Width, double Height, double Left, doub
     {
         try
         {
+            if (CompoundFile.Is(file)) return new OldWordReader(file).Read();
             using var zip = new ZipArchive(new MemoryStream(file, false), ZipArchiveMode.Read);
             return new WordReader(zip).Read();
         }
-        catch (Exception e) when (e is XmlException or FormatException or OverflowException or NotSupportedException or IOException) { throw new InvalidDataException(e.Message, e); }
+        // A damaged older file says to look in places it doesn't have.
+        catch (Exception e) when (e is XmlException or FormatException or OverflowException or NotSupportedException or IOException or ArgumentException or IndexOutOfRangeException) { throw new InvalidDataException(e.Message, e); }
     }
 }
 

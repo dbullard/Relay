@@ -177,6 +177,35 @@ public class SendingTests
     }
 
     [Fact]
+    public void Typed_snapshot_names_stay_with_their_item_and_the_key_is_never_cut()
+    {
+        var x32 = Console("Behringer_X32");
+        (string, string)[] plan = [("welcome", ""), ("call to worship bridge", "Bb"), ("welcome", "G")];
+        var edits = new SnapshotEdits();
+        string Names(params (string Title, string Key)[] items)
+        {
+            var ask = new JsonObject { ["deviceId"] = x32.Id, ["titles"] = new JsonArray([.. items.Select(i => (JsonNode)i.Title)]) };
+            edits.Fill(ask, x32.Id, items);
+            return string.Join('|', ConsoleNode.Prepare(ask, x32).Commands.Select(c => c.Describe().Split('“', '”')[1]));
+        }
+        Assert.Equal("Welcome|Call To Worship Bridge|Welcome", Names(plan));
+        edits.Rename(x32.Id, plan, 2, "good NIGHT");
+        Assert.Equal("Welcome|Call To Worship Bridge|good NIGHT", Names(plan));
+        edits.AppendKey(x32, plan, true);
+        x32.Json["consoleSnapshotShortenEnabled"] = true;
+        edits.Reformat(x32, plan);
+        Assert.Equal("Welcome|CW Bridge - Bb|Good Night - G", Names(plan));
+        // The song moved, and the name went with it.
+        Assert.Equal("CW Bridge - Bb|Welcome|Good Night - G", Names(plan[1], plan[0], plan[2]));
+        x32.Json["consoleSnapshotNameCasing"] = "upper";
+        edits.Reformat(x32, plan);
+        edits.AppendKey(x32, plan, false);
+        Assert.EndsWith("|GOOD NIGHT", Names(plan));
+        edits.Rename(x32.Id, plan, 2, " ");
+        Assert.False(edits.HasNames(x32.Id));
+    }
+
+    [Fact]
     public void Actions_a_console_has_nothing_for_are_counted()
     {
         JsonObject Action(string kind, params (string, JsonNode?)[] fields)
